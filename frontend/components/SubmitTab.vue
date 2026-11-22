@@ -176,6 +176,27 @@
             </viewport-tooltip> </template
           ><b-switch v-model="videoOptions.addStaggeredLines"></b-switch
         ></b-field>
+        <b-field v-if="advancedStore.isAdvanced" horizontal>
+          <template #label>
+            <span id="highlight-label">Highlight</span>
+            <viewport-tooltip
+              wide
+              label="How the lyrics change from the secondary color to the primary color as they are sung. A sweep fills each syllable from left to right over its length, and an instant change colors it all at its start. By word does the same for whole words. None keeps the lyrics in the secondary color."
+            >
+              <b-icon size="is-small" icon="circle-question"></b-icon>
+            </viewport-tooltip>
+          </template>
+          <b-select
+            expanded
+            v-bind="{ 'aria-labelledby': 'highlight-label' }"
+            :model-value="videoOptions.highlightMode"
+            @update:model-value="(v: string) => (videoOptions.highlightMode = v as HighlightMode)"
+          >
+            <option v-for="(label, mode) in highlightLabels" :key="mode" :value="mode">
+              {{ label }}
+            </option>
+          </b-select>
+        </b-field>
         <b-field v-if="advancedStore.isAdvanced && timingsStore.hasDisplayPeriods" horizontal>
           <template #label>
             Use Line Display Times
@@ -733,6 +754,7 @@ import { defineComponent, markRaw } from "vue";
 import { storeToRefs } from "pinia";
 import {
   FRAME_RATES,
+  HighlightMode,
   KaraokeOptions,
   OutputFormat,
   RESOLUTIONS,
@@ -792,6 +814,14 @@ const qualityLabels: Record<RenderQuality, string> = {
   high: "High",
 };
 
+const highlightLabels: Record<HighlightMode, string> = {
+  sweep: "Sweep",
+  instant: "Instant",
+  "word-sweep": "Sweep by word",
+  "word-instant": "Instant by word",
+  none: "None",
+};
+
 export default defineComponent({
   components: {
     VideoPreview,
@@ -835,6 +865,7 @@ export default defineComponent({
       exportWarningsTitle: "",
       countInSymbols: COUNT_IN_SYMBOLS,
       qualityLabels,
+      highlightLabels,
       resolutions: Object.keys(RESOLUTIONS),
       frameRates: FRAME_RATES,
       VerticalAlignment,

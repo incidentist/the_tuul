@@ -13,6 +13,8 @@ import {
   COUNT_IN_MODES,
   FrameRate,
   FRAME_RATES,
+  HighlightMode,
+  HIGHLIGHT_MODES,
   OutputFormat,
   OUTPUT_FORMATS,
   BackgroundFit,
@@ -134,7 +136,8 @@ const VIDEO_OPTIONS_OUTSIDE_SUBTITLES = [
 
 // The video options that shape the subtitles without always showing in them:
 // a count-in, a staggered line or an instrumental screen only appears where a gap earns one,
-// and the top margin only counts when the lyrics are aligned to the top.
+// the top margin only counts when the lyrics are aligned to the top,
+// and a sweep by word reads back like a sweep by syllable.
 // The ASS import keeps them only where they reproduce the file.
 export const SUBTITLE_HINT_OPTIONS = [
   "addTitleScreen",
@@ -146,6 +149,7 @@ export const SUBTITLE_HINT_OPTIONS = [
   "countInThreshold",
   "countInDuration",
   "addStaggeredLines",
+  "highlightMode",
   "topMargin",
   "instrumentalThreshold",
 ] as const;
@@ -269,6 +273,7 @@ const KNOWN_VIDEO_OPTIONS = [
   LEGACY_BACKGROUND_KEY,
   "countInText",
   "instrumentalThreshold",
+  "highlightMode",
   "outputFormat",
   "backgroundFit",
   "resolution",
@@ -456,6 +461,23 @@ function readOutputFormat(
     return undefined;
   }
   return normalized as OutputFormat;
+}
+
+function readHighlightMode(
+  value: unknown,
+  path: string,
+  warnings: string[],
+): HighlightMode | undefined {
+  const name = readString(value, path, warnings);
+  if (name === undefined) return undefined;
+  const normalized = name.trim().toLowerCase();
+  if (!HIGHLIGHT_MODES.some((mode) => mode === normalized)) {
+    warnings.push(
+      `${path}: expected ${HIGHLIGHT_MODES.join(", ")}, ignoring ${JSON.stringify(value)}`,
+    );
+    return undefined;
+  }
+  return normalized as HighlightMode;
 }
 
 function readBackgroundFit(
@@ -647,6 +669,9 @@ function parseVideoOptions(raw: unknown, warnings: string[]): Partial<VideoSetti
 
   const countInMode = readCountInMode(raw.countInMode, "videoOptions.countInMode", warnings);
   if (countInMode !== undefined) options.countInMode = countInMode;
+
+  const highlight = readHighlightMode(raw.highlightMode, "videoOptions.highlightMode", warnings);
+  if (highlight !== undefined) options.highlightMode = highlight;
 
   const alignment = readAlignment(
     raw.verticalAlignment,

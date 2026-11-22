@@ -18,6 +18,8 @@ import {
   joinLyrics,
   layOutVoices,
   displayText,
+  Highlight,
+  HighlightMode,
 } from "./timing";
 import {
   LYRIC_MARKERS,
@@ -336,6 +338,61 @@ test("karaoke tags don't lose a centisecond to float error", () => {
   expect(new LyricSegment("▅", 25.87, 27.99).toAss()).toBe("{\\kf212}▅");
   const line = new LyricsLine([new LyricSegment("With", 35.73, 35.97)]);
   expect(line.decorateAssLine(line.segments, 25.33)).toBe("{\\k1040}{\\kf24}With");
+});
+
+describe("highlight modes", () => {
+  // A count-in mark, then "Hel/lo_moon" with a pause inside "Hello", shown from 8 s.
+  const line = () =>
+    new LyricsLine([
+      new LyricSegment("{\\alpha&H00&}•", 9, 10, true),
+      new LyricSegment("Hel", 10, 10.3),
+      new LyricSegment("lo ", 10.5, 11),
+      new LyricSegment("moon", 11, 12),
+    ]);
+  const highlight = (mode: HighlightMode): Highlight => ({
+    mode,
+    sung: "&H0000FF&",
+    unsung: "&HFFFFFF&",
+    widths: (fragments) => fragments.map((fragment) => fragment.trim().length * 10),
+  });
+  const decorate = (mode?: HighlightMode) => {
+    const { segments } = line();
+    return line().decorateAssLine(segments, 8, "", mode && highlight(mode));
+  };
+
+  test("sweeps each syllable by default", () => {
+    expect(decorate("sweep")).toBe(decorate());
+    expect(decorate("sweep")).toBe(
+      "{\\k100}{\\kf100}{\\alpha&H00&}•{\\kf30}Hel{\\kf20}{\\kf50}lo {\\kf100}moon",
+    );
+  });
+
+  test("switches each syllable at its start", () => {
+    expect(decorate("instant")).toBe(
+      "{\\k100}{\\k100}{\\alpha&H00&}•{\\k30}Hel{\\k20}{\\k50}lo {\\k100}moon",
+    );
+  });
+
+  test("sweeps a word at one speed, across the pause inside it", () => {
+    // Hello lasts a second, and Hel is wider than lo.
+    expect(decorate("word-sweep")).toBe(
+      "{\\k100}{\\kf100}{\\alpha&H00&}•{\\kf60}Hel{\\kf40}lo {\\kf100}moon",
+    );
+  });
+
+  test("lights a word at its start, keeping each syllable's own tag", () => {
+    const lights = (ms: number) =>
+      `\\1c&HFFFFFF&\\2c&HFFFFFF&\\t(${ms},${ms + 1},\\1c&H0000FF&\\2c&H0000FF&)`;
+    expect(decorate("word-instant")).toBe(
+      `{\\k100}{\\k100}{\\alpha&H00&}•{\\k30${lights(2000)}}Hel{\\k20}{\\k50}lo {\\k100${lights(3000)}}moon`,
+    );
+  });
+
+  test("keeps the tags that time the syllables, but never changes their color", () => {
+    expect(decorate("none")).toBe(
+      "{\\k100}{\\k100}{\\alpha&H00&}•{\\k30\\1c&HFFFFFF&}Hel{\\k20}{\\k50}lo {\\k100}moon",
+    );
+  });
 });
 
 // test('LyricScreen does ass', () => {

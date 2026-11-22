@@ -4,9 +4,11 @@ import {
   BackgroundFit,
   CountInMode,
   DEFAULT_FRAME_RATE,
+  DEFAULT_HIGHLIGHT_MODE,
   DEFAULT_RENDER_QUALITY,
   DEFAULT_RESOLUTION,
   FrameRate,
+  HighlightMode,
   OutputFormat,
   RenderQuality,
   Resolution,
@@ -186,6 +188,7 @@ export type VideoSettings = {
   countInDuration: number;
   instrumentalThreshold: number;
   addStaggeredLines: boolean;
+  highlightMode: HighlightMode;
   useStoredDisplayPeriods: boolean;
   // Play the original song instead of the backing track between sung parts.
   restoreGaps: boolean;
@@ -247,6 +250,7 @@ const DEFAULT_SETTINGS: VideoSettings = {
   countInDuration: DEFAULT_COUNT_IN_DURATION,
   instrumentalThreshold: DEFAULT_INSTRUMENTAL_THRESHOLD,
   addStaggeredLines: true,
+  highlightMode: DEFAULT_HIGHLIGHT_MODE,
   useStoredDisplayPeriods: true,
   restoreGaps: false,
   gapPreRoll: DEFAULT_GAP_PRE_ROLL,

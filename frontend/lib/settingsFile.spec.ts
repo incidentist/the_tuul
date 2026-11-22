@@ -172,6 +172,18 @@ describe("parseSettingsYaml", () => {
     expect(parsed.videoOptions).toEqual({ titleStyle: {} });
   });
 
+  test("reads the highlight mode, and skips one it doesn't know", () => {
+    const parsed = parseSettingsYaml("videoOptions:\n  highlightMode: Word-Instant\n");
+    expect(parsed.videoOptions.highlightMode).toBe("word-instant");
+    expect(parsed.warnings).toEqual([]);
+
+    const unknown = parseSettingsYaml("videoOptions:\n  highlightMode: blink\n");
+    expect(unknown.videoOptions).not.toHaveProperty("highlightMode");
+    expect(unknown.warnings).toEqual([
+      'videoOptions.highlightMode: expected sweep, instant, word-sweep, word-instant, none, ignoring "blink"',
+    ]);
+  });
+
   test("skips a negative instrumental threshold", () => {
     const parsed = parseSettingsYaml("videoOptions:\n  instrumentalThreshold: -1\n");
     expect(parsed.videoOptions.instrumentalThreshold).toBeUndefined();
@@ -488,6 +500,7 @@ describe("serializeSubtitleSettings", () => {
       countInMode: "line",
       countInText: "",
       instrumentalThreshold: 5.6,
+      highlightMode: "word-sweep",
       verticalAlignment: VerticalAlignment.Middle,
       useBackground: false,
       backgroundFit: "fill",
@@ -528,6 +541,7 @@ describe("serializeSubtitleSettings", () => {
         showTitle: true,
         countInMode: "line",
         countInText: "",
+        highlightMode: "word-sweep",
         instrumentalThreshold: 5.6,
       },
     });
@@ -537,6 +551,7 @@ describe("serializeSubtitleSettings", () => {
       showTitle: true,
       countInMode: "line",
       countInText: "",
+      highlightMode: "word-sweep",
       instrumentalThreshold: 5.6,
     });
   });

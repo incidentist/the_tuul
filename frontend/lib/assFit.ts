@@ -9,6 +9,7 @@ import { joinRows } from "./assRows";
 import {
   createMultiVoiceAssFile,
   DEFAULT_KARAOKE_OPTIONS,
+  HighlightMode,
   KaraokeOptions,
   layOutVoices,
   VerticalAlignment,
@@ -42,6 +43,7 @@ type FittedKey =
   | "countInThreshold"
   | "countInDuration"
   | "addStaggeredLines"
+  | "highlightMode"
   | "verticalAlignment"
   | "lineSpacing"
   | "topMargin"
@@ -106,6 +108,25 @@ function countIns(events: AssEvent[]) {
       ),
     )
     .filter((syllables) => syllables.length > 0);
+}
+
+/**
+ * The highlight modes the lyrics' tags allow. Instant by word and none set colors with `\1c`,
+ * and a sweep by word reads back like a sweep by syllable, so the hint tells those two apart.
+ */
+function highlightCandidates(events: AssEvent[]): Partial<Record<FittedKey, Candidates>> {
+  const tags = events.flatMap((event) =>
+    parseKaraoke(event.text).syllables.flatMap((syllable) => syllable.tags),
+  );
+  const swept = events.some((event) => /\\(kf|K)\d/.test(event.text));
+  const modes: HighlightMode[] = tags.some((tag) => tag.startsWith("\\t("))
+    ? ["word-instant"]
+    : tags.some((tag) => tag.startsWith("\\1c"))
+      ? ["none"]
+      : swept
+        ? ["sweep", "word-sweep"]
+        : ["instant"];
+  return { highlightMode: () => modes };
 }
 
 function countInCandidates(events: AssEvent[]): Partial<Record<FittedKey, Candidates>> {
@@ -324,6 +345,7 @@ export function fitOwnRender(
   const candidates: Partial<Record<FittedKey, Candidates>> = {
     ...layoutCandidates(lyricEvents, fontSize),
     ...countInCandidates(fileEvents),
+    ...highlightCandidates(lyricEvents),
     addStaggeredLines: () => [true, false],
     instrumentalThreshold: fileEvents.some(isInstrumental)
       ? instrumentalCandidates(render)

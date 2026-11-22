@@ -17,6 +17,7 @@ import { parseSettingsYaml } from "./settingsFile";
 import {
   createMultiVoiceAssFile,
   DEFAULT_KARAOKE_OPTIONS,
+  HighlightMode,
   KaraokeOptions,
   VerticalAlignment,
 } from "./timing";
@@ -348,6 +349,49 @@ describe("assToProjectFiles on the app's own files", () => {
     it("and warns when they can't be read", () => {
       const imported = assToProjectFiles(withSettings("{unclosed"), { fonts: FONTS });
       expect(imported.warnings).toEqual([PROJECT_SETTINGS_UNREADABLE]);
+    });
+  });
+
+  describe("reads the highlight mode back", () => {
+    const dialogues = (text: string) =>
+      text.split("\n").filter((row) => row.startsWith("Dialogue:"));
+
+    it.each(["instant", "word-instant", "none"] as HighlightMode[])(
+      "from the tags, for %s",
+      (mode) => {
+        const text = render([{ voice: "Voice 1", segments }], {
+          ...DEFAULT_KARAOKE_OPTIONS,
+          highlightMode: mode,
+        });
+        const imported = assToProjectFiles(text, { fonts: FONTS });
+
+        expect(imported.warnings).toEqual([]);
+        expect(imported.timings).toEqual({ "Voice 1": segments });
+        expect(parseSettingsYaml(imported.settings).videoOptions.highlightMode).toBe(mode);
+        expect(rerender(imported)).toBe(text);
+      },
+    );
+
+    it("and a sweep by word from the hint, with each word still starting and ending on time", () => {
+      const options = { ...DEFAULT_KARAOKE_OPTIONS, highlightMode: "word-sweep" as const };
+      const text = createMultiVoiceAssFile(
+        [{ voice: "Voice 1", segments, options }],
+        SONG_DURATION,
+        "Pale Moon",
+        "The Placeholders",
+        new FontLibrary(),
+        "{videoOptions: {highlightMode: word-sweep}}",
+      );
+      const imported = assToProjectFiles(text, { fonts: FONTS });
+      const [hel, lo, moon] = imported.timings["Voice 1"];
+
+      expect(imported.warnings).toEqual([]);
+      expect(imported.lyrics).toBe("Hel/lo_moon\nBright_night\n\nAfter_the_break");
+      expect(parseSettingsYaml(imported.settings).videoOptions.highlightMode).toBe("word-sweep");
+      expect([hel.start, moon.start]).toEqual([10, 11]);
+      expect(lo.start).toBeGreaterThan(10);
+      expect(lo.start).toBeLessThan(11);
+      expect(dialogues(rerender(imported))).toEqual(dialogues(text));
     });
   });
 
