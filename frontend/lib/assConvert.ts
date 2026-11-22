@@ -18,6 +18,7 @@ import { PROJECT_SETTINGS_KEY } from "./timing";
 import { TimedSegment } from "./timedSegments";
 import { DEFAULT_VOICE_ID, VoiceId } from "./voices";
 import { deserializeVoiceStyle } from "./voiceStyle";
+import { EFFECTS } from "./effects/registry";
 
 // A pause in the singing this long, in centiseconds, starts a new screen.
 const SCREEN_BREAK_GAP = 300;
@@ -68,6 +69,15 @@ interface Song {
 }
 
 type Mapping = Record<string, unknown>;
+
+/**
+ * Remove the events that the app's effects drew, which are named after the effects' ids.
+ * The project settings restore the effects themselves.
+ */
+function withoutEffectEvents(document: AssDocument): AssDocument {
+  const ids = new Set(EFFECTS.map((effect) => effect.id));
+  return { ...document, events: document.events.filter((event) => !ids.has(event.name.trim())) };
+}
 
 /**
  * The app's own files carry its Audio Delay field. Older ones only carry its name.
@@ -430,7 +440,7 @@ function styleSettings(
  * line up with the lyrics it produced.
  */
 export function assToProjectFiles(text: string, options: { fonts: string[] }): AssImport {
-  const parsed = parseAss(text);
+  const parsed = withoutEffectEvents(parseAss(text));
   const warnings = new Warnings();
   const own = isOwnFile(parsed);
   // The app writes each row of a line too wide for the screen as an event of its own.

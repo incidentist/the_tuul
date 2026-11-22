@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import yaml from "js-yaml";
 import BuefyColor from "buefy/src/utils/color";
 import {
@@ -24,6 +24,15 @@ import {
 import { FontLibrary } from "./textWidth";
 import { parseLyrics } from "./timing";
 import { TimedSegment } from "./timedSegments";
+import { createLayoutProbe } from "./effects/layoutProbe";
+import { effectEvents, withEffectEvents } from "./effects/pipeline";
+import { activeEffects } from "./effects/settings";
+
+vi.mock("./effects/registry", async () => {
+  const { default: ball } = await import("../../plugins/bouncing-ball");
+  const { default: pulse } = await import("../../plugins/vocal-pulse");
+  return { EFFECTS: [ball, pulse] };
+});
 
 const FONTS = ["Arial Narrow", "Georgia"];
 const SONG_DURATION = 60;
@@ -344,6 +353,49 @@ describe("assToProjectFiles on the app's own files", () => {
       );
       expect(settingsOf(hinted)).toMatchObject({ countInText: "•••", countInThreshold: 3 });
       expect(rerender(hinted)).toBe(text);
+    });
+
+    it("with effects, whose events are dropped", () => {
+      const stack = [
+        {
+          id: "bouncing-ball",
+          version: "1.0.0",
+          enabled: true,
+          options: { landOn: "word", radius: 4.5, maxHeight: 10, fill: "#ffcc00" },
+        },
+      ];
+      const plain = withSettings(
+        yaml.dump({ videoOptions: { visualEffects: stack } }, { flowLevel: 0, lineWidth: -1 }),
+      );
+      const tracks = [{ voice: "Voice 1", segments, options: DEFAULT_KARAOKE_OPTIONS }];
+      const document = createLayoutProbe(tracks, SONG_DURATION, "Pale Moon", "The Placeholders")!;
+      const boxes = document.syllables.map((_, i) => ({
+        x0: 100 + 60 * i,
+        y0: 300,
+        x1: 150 + 60 * i,
+        y1: 330,
+      }));
+      const probe = {
+        boxes,
+        renders: 1,
+        milliseconds: 0,
+        mismatchedPixels: 0,
+        inkedPixels: 0,
+        drift: 0,
+      };
+      const probed = { document, fonts: {}, probe };
+      const { overlay } = effectEvents(probed, activeEffects(stack));
+      // An underlay comes before the lyrics, on their layer.
+      const pulse = [{ id: "vocal-pulse", version: "1.0.0", enabled: true, options: {} }];
+      const { underlay } = effectEvents(probed, activeEffects(pulse));
+      expect(overlay.length).toBeGreaterThan(0);
+      expect(underlay.length).toBeGreaterThan(0);
+
+      const events = { underlay, overlay };
+      const imported = assToProjectFiles(withEffectEvents(plain, events), { fonts: FONTS });
+      expect(imported).toEqual(assToProjectFiles(plain, { fonts: FONTS }));
+      expect(imported.warnings).toEqual([]);
+      expect(parseSettingsYaml(imported.settings).videoOptions.visualEffects).toEqual(stack);
     });
 
     it("and warns when they can't be read", () => {
