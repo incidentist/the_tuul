@@ -5,6 +5,7 @@
         ref="subtitleDisplay"
         @click="togglePlayback"
         :subtitles="subtitles"
+        :layoutOverlay="layoutOverlay"
         :timeMap="timeMap"
         :fonts="fonts"
         :backgroundColor="backgroundColor"
@@ -36,6 +37,7 @@ import bufferToWav from "audiobuffer-to-wav";
 import { restoredBacking } from "@/lib/gapMix";
 import type { Span } from "@/lib/gapRestore";
 import { addHintTone, HintTone } from "@/lib/hintTone";
+import type { LayoutOverlay } from "@/lib/effects/layoutOverlay";
 import { NO_DELAY, TimeMap } from "@/lib/scene";
 import SubtitleDisplay from "./SubtitleDisplay.vue";
 import SmoothAudioPlayer from "./SmoothAudioPlayer.vue";
@@ -97,6 +99,10 @@ export default defineComponent({
     background: {
       type: Blob,
       required: false,
+    },
+    layoutOverlay: {
+      type: Object as PropType<LayoutOverlay | null>,
+      default: null,
     },
   },
   data() {

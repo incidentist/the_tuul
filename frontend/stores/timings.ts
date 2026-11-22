@@ -38,6 +38,7 @@ import { VoiceId, DEFAULT_VOICE_ID, parseAnnotatedLyrics } from "@/lib/voices";
 import { loadJsonFromStorage } from "@/lib/persistence";
 import { writeTimingsText } from "@/lib/timingsText";
 import { PendingSync, SyncResult, withSyncResult } from "@/lib/alignment";
+import { createLayoutProbe, LayoutProbeDocument } from "@/lib/effects/layoutProbe";
 import type { TimeMap } from "@/lib/scene";
 import { GapPlan, planGaps } from "@/lib/gapRestore";
 
@@ -435,6 +436,27 @@ export const useTimingsStore = defineStore("timings", {
         } catch (e) {
           console.error("Failed to create multi-voice subtitles", e);
           return "";
+        }
+      };
+    },
+
+    // Creates the layout probe document for the subtitles from `allVoicesSubtitles`.
+    layoutProbeDocument() {
+      return (): LayoutProbeDocument | null => {
+        const settingsStore = useSettingsStore();
+        const mediaStore = useMediaStore();
+        try {
+          return createLayoutProbe(
+            this.voiceTracks(),
+            mediaStore.songDuration ?? 0,
+            mediaStore.songTitle ?? "",
+            mediaStore.songArtist ?? "",
+            settingsStore.fonts,
+            mediaStore.backgroundVideoOffset,
+          );
+        } catch (e) {
+          console.error("Failed to create the layout probe", e);
+          return null;
         }
       };
     },

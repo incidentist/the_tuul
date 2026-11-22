@@ -25,6 +25,7 @@
         backgroundColor: background ? 'transparent' : backgroundColor,
       }"
     />
+    <canvas v-if="layoutOverlay" ref="overlay" class="layout-overlay" />
   </div>
 </template>
 
@@ -40,6 +41,7 @@ import { BackgroundKind, backgroundKind } from "@/lib/background";
 import { BUNDLED_FONTS } from "@/lib/fonts";
 import { BUNDLED_FAMILIES, DEFAULT_FONT, fontSource, fontsFor } from "@/lib/rendererFonts";
 import type { BackgroundFit } from "@/lib/timing";
+import { drawLayoutOverlay, LayoutOverlay } from "@/lib/effects/layoutOverlay";
 import { NO_DELAY, TimeMap } from "@/lib/scene";
 import { useFallbackFontsStore } from "@/stores/fallbackFonts";
 
@@ -91,6 +93,10 @@ export default defineComponent({
     timeMap: {
       type: Object as PropType<TimeMap>,
       default: () => NO_DELAY,
+    },
+    layoutOverlay: {
+      type: Object as PropType<LayoutOverlay | null>,
+      default: null,
     },
   },
   data() {
@@ -163,6 +169,10 @@ export default defineComponent({
     },
     currentTime() {
       this.render();
+      this.drawOverlay();
+    },
+    layoutOverlay() {
+      this.$nextTick(() => this.drawOverlay());
     },
     // A paused video would otherwise keep showing the frame from before the change.
     "timeMap.backgroundOffset"() {
@@ -297,6 +307,12 @@ export default defineComponent({
       // The renderer doesn't redraw for a font that has arrived.
       this.render(true);
     },
+    drawOverlay() {
+      const canvas = this.$refs.overlay as HTMLCanvasElement | undefined;
+      if (canvas && this.layoutOverlay) {
+        drawLayoutOverlay(canvas, this.layoutOverlay, this.currentTime);
+      }
+    },
     setPlayhead(playhead: number) {
       this.currentTime = playhead;
       this.syncVideo(playhead);
@@ -332,6 +348,7 @@ export default defineComponent({
 
 .background,
 .subtitle-layer,
+.layout-overlay,
 .subtitle-layer :deep(.subtitle-canvas) {
   position: absolute;
   top: 0;
@@ -342,5 +359,9 @@ export default defineComponent({
 
 .background {
   object-fit: cover;
+}
+
+.layout-overlay {
+  pointer-events: none;
 }
 </style>
