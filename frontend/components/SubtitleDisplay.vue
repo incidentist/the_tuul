@@ -37,7 +37,8 @@ import JASSUB from "jassub";
 import { SUBTITLE_CANVAS } from "@/constants";
 import { syncBackgroundVideo } from "@/lib/backgroundVideo";
 import { BackgroundKind, backgroundKind } from "@/lib/background";
-import { BUNDLED_FONTS, fontFamiliesIn } from "@/lib/fonts";
+import { BUNDLED_FONTS } from "@/lib/fonts";
+import { BUNDLED_FAMILIES, DEFAULT_FONT, fontSource, fontsFor } from "@/lib/rendererFonts";
 import type { BackgroundFit } from "@/lib/timing";
 import { useFallbackFontsStore } from "@/stores/fallbackFonts";
 
@@ -53,17 +54,6 @@ Style: Default,Arial,20,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 `;
-
-// libass draws in this font when a style or `\fn` names a font it wasn't given.
-const DEFAULT_FONT = "Liberation Sans";
-
-// libass matches family names case-insensitively, so fonts are tracked by lowercase family.
-const BUNDLED_FAMILIES = new Map(
-  (Object.keys(BUNDLED_FONTS) as (keyof typeof BUNDLED_FONTS)[]).map((family) => [
-    family.toLowerCase(),
-    family,
-  ]),
-);
 
 // A font file the renderer has been given.
 interface LoadedFont {
@@ -189,23 +179,8 @@ export default defineComponent({
     },
   },
   methods: {
-    /**
-     * The font URLs a track needs, by lowercase family name.
-     */
     fontsFor(subtitles: string): Map<string, string> {
-      const urls = new Map(
-        Object.entries({ [DEFAULT_FONT]: BUNDLED_FONTS[DEFAULT_FONT], ...this.fonts }).map(
-          ([family, url]) => [family.toLowerCase(), url],
-        ),
-      );
-      const needed = new Map<string, string>();
-      for (const family of [DEFAULT_FONT, ...fontFamiliesIn(subtitles)]) {
-        const url = urls.get(family.toLowerCase());
-        if (url) {
-          needed.set(family.toLowerCase(), url);
-        }
-      }
-      return needed;
+      return fontsFor(subtitles, this.fonts);
     },
     /**
      * True when a family the renderer holds now comes from another file.
@@ -225,24 +200,11 @@ export default defineComponent({
       });
     },
     /**
-     * Where to read a font file from, or a promise of it while it is being downloaded.
-     * A bundled font that fallbackFontsStore is downloading is read from its in-memory copy,
-     * so that the file is downloaded once.
-     */
-    fontSource(family: string, url: string): string | Promise<string> {
-      const bundled = BUNDLED_FAMILIES.get(family);
-      const inMemory =
-        bundled && url === BUNDLED_FONTS[bundled]
-          ? useFallbackFontsStore().inMemoryUrl(bundled)
-          : undefined;
-      return inMemory ? inMemory.then((inMemoryUrl) => inMemoryUrl ?? url) : url;
-    },
-    /**
      * Give the renderer a font, recording it so that it is given once.
      */
     addFont(renderer: JASSUB, family: string, url: string): Promise<unknown> {
-      const loaded = Promise.all([renderer.ready, this.fontSource(family, url)]).then(
-        ([, source]) => renderer.renderer.addFonts([source]),
+      const loaded = Promise.all([renderer.ready, fontSource(family, url)]).then(([, source]) =>
+        renderer.renderer.addFonts([source]),
       );
       this.view.loadedFonts.set(family, { url, loaded });
       return loaded;
@@ -252,9 +214,7 @@ export default defineComponent({
       canvas.className = "subtitle-canvas";
       (this.$refs.canvasHost as HTMLElement).appendChild(canvas);
       const fonts = [...this.fontsFor(subtitles)];
-      const ready = fonts.filter(
-        ([family, url]) => typeof this.fontSource(family, url) === "string",
-      );
+      const ready = fonts.filter(([family, url]) => typeof fontSource(family, url) === "string");
       const renderer = new JASSUB({
         canvas,
         subContent: subtitles,
