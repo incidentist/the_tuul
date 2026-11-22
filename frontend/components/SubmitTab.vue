@@ -610,6 +610,18 @@
           >
             <plugins-settings />
           </settings-section>
+          <settings-section
+            v-for="effect in effects"
+            :key="effect.id"
+            :title="effect.name"
+            :id="`effect-${effect.id}`"
+          >
+            <effect-settings
+              :effect="effect"
+              :probe-failed="probeFailed"
+              :error="effectErrors[effect.id]"
+            />
+          </settings-section>
         </template>
       </div>
       <div class="column is-8 preview-column">
@@ -622,6 +634,18 @@
         >
           <track-select kind="backing" v-model="previewTrack" />
         </b-field>
+        <b-field v-if="activeEffects.length > 0" horizontal style="margin-bottom: 0.5em">
+          <template #label>
+            <span id="preview-effects-label">Effects in preview </span>
+            <viewport-tooltip
+              wide
+              label="Turn this off if the preview is slow. The rendered video keeps the effects."
+            >
+              <b-icon size="is-small" icon="circle-question"></b-icon>
+            </viewport-tooltip>
+          </template>
+          <b-switch v-model="showPreviewEffects" ariaLabelledby="preview-effects-label"></b-switch>
+        </b-field>
         <video-preview
           v-if="songFile"
           :song-file="songFile"
@@ -630,7 +654,11 @@
           :gaps="timingsStore.restoredGaps"
           :gap-fade="videoOptions.gapFade"
           :gap-level-balance="videoOptions.gapLevelBalance"
-          :subtitles="allVoicesSubtitles()"
+          :subtitles="previewSubtitles"
+          :layout-overlay="previewOverlay"
+          :compositor-input="previewCompositorInput"
+          @compositor-failed="onCompositorFailed"
+          @effect-error="(effect: string, message: string) => (effectErrors[effect] = message)"
           :time-map="timingsStore.timeMap"
           :hint-tone="hintTone"
           :fonts="fontMap"
@@ -811,7 +839,31 @@ import { projectFilesToEnhancedLrc, projectFilesToLrc } from "@/lib/lrcExport";
 import { applyVoiceStyle } from "@/lib/voiceStyle";
 import { restoredBacking } from "@/lib/gapMix";
 import { HIGHEST_HINT_FREQUENCY, LOWEST_HINT_FREQUENCY, hintFrequency } from "@/lib/notes";
+import { debounce } from "lodash-es";
+import type { CompositorInput } from "@/lib/compositor/inputs";
+import type { LayoutOverlay } from "@/lib/effects/layoutOverlay";
+import type { LayoutProbeDocument } from "@/lib/effects/layoutProbe";
+import {
+  compositorInput,
+  forcesCompositor,
+  layoutOverlay,
+  memoizedEffectEvents,
+  ProbedLayout,
+  probeLayout,
+  probeMatches,
+  reuseProbe,
+  showsDebugEffects,
+  showsLayoutBoxes,
+  withEffectEvents,
+} from "@/lib/effects/pipeline";
+import { AudioSources, EffectFeatures, loadFeatures } from "@/lib/effects/features";
+import { ActiveEffect, activeEffects } from "@/lib/effects/settings";
+import { EFFECTS } from "@/lib/effects/registry";
+import type { Effect } from "@/lib/effects";
+import { isInstalledPlugin } from "@/lib/effects/installed";
+import EffectSettings from "@/components/EffectSettings.vue";
 import PluginsSettings from "@/components/PluginsSettings.vue";
+import { usePluginsStore } from "@/stores/plugins";
 
 // The rest of the bar is the zip, which carries the source song and both separated tracks.
 const RENDER_SHARE = 0.95;
@@ -846,6 +898,7 @@ export default defineComponent({
     ViewportTooltip,
     SettingsSection,
     StyleOverrideRow,
+    EffectSettings,
     PluginsSettings,
   },
   setup() {
@@ -863,6 +916,8 @@ export default defineComponent({
       lyricsStore,
       fallbackFontsStore,
       advancedStore: useAdvancedStore(),
+      pluginsStore: usePluginsStore(),
+      builtInEffects: EFFECTS.filter((effect) => !effect.debug || showsDebugEffects()),
       lyricText,
       voices,
       allVoicesSubtitles,
@@ -896,16 +951,82 @@ export default defineComponent({
       // Whether the settings column has content past its top and bottom edges. See the fade in the styles.
       scrollHints: { above: false },
       // Nothing rendered here, so keep Vue out of it.
-      hintObserver: markRaw({ observer: null as ResizeObserver | null }),
+      columnObserver: markRaw({ observer: null as ResizeObserver | null }),
+      // The tab stays mounted while it is hidden.
+      isShown: false,
+      showLayoutBoxes: showsLayoutBoxes(),
+      // The layout probe document, as of when the tab was last visible.
+      layoutProbeDocument: null as LayoutProbeDocument | null,
+      // The last probe that finished, which may be of an older document.
+      probed: null as ProbedLayout | null,
+      // The latest probe while it is running.
+      runningProbe: null as {
+        document: LayoutProbeDocument;
+        fonts: Record<string, string>;
+        result: Promise<ProbedLayout | null>;
+      } | null,
+      // Whether the latest probe failed. The video then has no effects.
+      probeFailed: false,
+      previewEffectEvents: memoizedEffectEvents(),
+      // The audio features loaded so far for the effects in the preview.
+      previewFeatures: {} as EffectFeatures,
+      // Whether the preview draws the effects. The video always does.
+      showPreviewEffects: true,
+      // Whether the compositor failed. The preview then draws the effects as ASS events.
+      compositorFailed: false,
+      // The errors of the effects that failed in the preview, by effect id.
+      effectErrors: {} as Record<string, string>,
+      forcesCompositor: forcesCompositor(),
     };
+  },
+  created() {
+    // Every edit creates a new document, and a probe takes seconds.
+    this.scheduleProbe = debounce(this.scheduleProbe, 500);
+  },
+  watch: {
+    shownProbeDocument(document: LayoutProbeDocument | null | undefined) {
+      if (document === undefined) {
+        return;
+      }
+      this.layoutProbeDocument = document && markRaw(document);
+      if (document) {
+        this.scheduleProbe(document);
+      }
+    },
+    featureRequest: {
+      async handler(request: { effects: ActiveEffect[]; sources: AudioSources }) {
+        const features = markRaw(await loadFeatures(request.effects, request.sources));
+        // The result is ignored if a newer request has replaced this one.
+        if (request === this.featureRequest) {
+          this.previewFeatures = features;
+        }
+      },
+      immediate: true,
+    },
+    // The compositor runs the effects again on every input.
+    previewCompositorInput() {
+      this.effectErrors = {};
+    },
+    // The compositor may work again with other effects, options or plugin versions.
+    activeEffects() {
+      this.compositorFailed = false;
+    },
+    showPreviewEffects(drawn: boolean) {
+      if (drawn) {
+        this.compositorFailed = false;
+      }
+    },
   },
   mounted() {
     // The tab starts hidden, so the column has no size to measure until it is opened.
     // The observer's first callback is what catches that, and the tab strip resizing it later.
-    this.hintObserver.observer = new ResizeObserver(() => this.updateScrollHints());
+    this.columnObserver.observer = new ResizeObserver(([{ contentRect }]) => {
+      this.isShown = contentRect.width > 0;
+      this.updateScrollHints();
+    });
     const settingsColumn = this.$refs.settingsColumn as HTMLElement | undefined;
     if (settingsColumn) {
-      this.hintObserver.observer.observe(settingsColumn);
+      this.columnObserver.observer.observe(settingsColumn);
     }
   },
   // Fields appear and disappear with the count-in mode and the uploaded font,
@@ -914,7 +1035,7 @@ export default defineComponent({
     this.updateScrollHints();
   },
   beforeUnmount() {
-    this.hintObserver.observer?.disconnect();
+    this.columnObserver.observer?.disconnect();
   },
   computed: {
     canCreateVideo() {
@@ -1069,8 +1190,120 @@ export default defineComponent({
     settingsYaml(): string {
       return this.settingsStore.settingsYaml;
     },
+    effects(): Effect[] {
+      return [...this.builtInEffects, ...this.pluginsStore.installed];
+    },
+    activeEffects(): ActiveEffect[] {
+      return activeEffects(this.videoOptions.visualEffects);
+    },
+    featureSources(): AudioSources {
+      // `stem` is called later, so this makes the property depend on the pairs that it will read.
+      void this.mediaStore.trackPairs;
+      const backing = this.mediaStore.separatedTrack?.backing;
+      return {
+        vocals: this.mediaStore.videoVocals ?? undefined,
+        backing: backing && backing.size > 0 ? backing : undefined,
+        song: this.songFile ?? undefined,
+        stem: (kind, source) => this.mediaStore.trackFor(kind, source) ?? undefined,
+      };
+    },
+    featureRequest(): { effects: ActiveEffect[]; sources: AudioSources } {
+      return { effects: this.activeEffects, sources: this.featureSources };
+    },
+    // The layout probe document, or undefined while the tab is hidden.
+    // Otherwise, every timing tap would start a probe.
+    shownProbeDocument(): LayoutProbeDocument | null | undefined {
+      if (!this.isShown) {
+        return undefined;
+      }
+      return this.showLayoutBoxes || this.activeEffects.length > 0
+        ? this.timingsStore.layoutProbeDocument()
+        : null;
+    },
+    // The preview uses the previous probe until one of the current subtitles finishes.
+    previewProbed(): ProbedLayout | null {
+      const document = this.layoutProbeDocument;
+      const previous = this.probeFailed ? null : this.probed;
+      return document && (reuseProbe(this.probed, document, this.fontMap) ?? previous);
+    },
+    previewCompositorInput(): CompositorInput | null {
+      const probed = this.previewProbed;
+      if (!probed || !this.showPreviewEffects || this.compositorFailed) {
+        return null;
+      }
+      const input = compositorInput(probed, this.activeEffects, this.previewFeatures, {
+        force: this.forcesCompositor,
+        isProbeCurrent: probed.document === this.layoutProbeDocument,
+      });
+      return input && markRaw(input);
+    },
+    previewSubtitles(): string {
+      const subtitles = this.allVoicesSubtitles();
+      const probed = this.previewProbed;
+      // The compositor draws the effects itself.
+      return probed && this.showPreviewEffects && !this.previewCompositorInput
+        ? withEffectEvents(
+            subtitles,
+            this.previewEffectEvents(probed, this.activeEffects, this.previewFeatures),
+          )
+        : subtitles;
+    },
+    previewOverlay(): LayoutOverlay | null {
+      return this.showLayoutBoxes && this.previewProbed ? layoutOverlay(this.previewProbed) : null;
+    },
   },
   methods: {
+    /**
+     * Continues without the compositor, and shows the error on the cards of the plugins at fault.
+     * When they aren't known, every plugin's card shows the error.
+     */
+    onCompositorFailed(message: string, plugins: string[]) {
+      this.compositorFailed = true;
+      void this.$nextTick(() => {
+        const installed = this.activeEffects.filter(({ effect }) => isInstalledPlugin(effect));
+        for (const id of plugins.length > 0 ? plugins : installed.map(({ effect }) => effect.id)) {
+          this.effectErrors[id] = message;
+        }
+      });
+    },
+    scheduleProbe(document: LayoutProbeDocument) {
+      void this.getProbedLayout(document);
+    },
+    /**
+     * Gets the document's layout from the last probe, from the running one or from a new one.
+     * Returns null when the probe fails.
+     */
+    getProbedLayout(document: LayoutProbeDocument): Promise<ProbedLayout | null> {
+      const fonts = this.fontMap;
+      const done = reuseProbe(this.probed, document, fonts);
+      if (done) {
+        this.runningProbe = null;
+        this.probeFailed = false;
+        return Promise.resolve(done);
+      }
+      const running = this.runningProbe;
+      if (running && probeMatches(running, document, fonts)) {
+        return running.result.then((probed) => probed && reuseProbe(probed, document, fonts));
+      }
+      const result: Promise<ProbedLayout | null> = probeLayout(document, fonts)
+        .catch((e) => {
+          console.error("The layout probe failed", e);
+          return null;
+        })
+        .then((probed) => {
+          // The result is ignored if a newer probe has replaced this one.
+          if (this.runningProbe?.result === result) {
+            this.runningProbe = null;
+            this.probeFailed = probed === null;
+            if (probed) {
+              this.probed = markRaw(probed);
+            }
+          }
+          return probed;
+        });
+      this.runningProbe = markRaw({ document, fonts, result });
+      return result;
+    },
     /**
      * Put a symbol into the count-in text where the cursor was, replacing any selection.
      */
