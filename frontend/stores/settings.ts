@@ -43,6 +43,7 @@ import {
 import { FontFaceInfo, FontMetrics, readFont } from "@/lib/fontFile";
 import { BUNDLED_FONTS, BUNDLED_METRICS, GlyphCoverage } from "@/lib/fonts";
 import { FontLibrary } from "@/lib/textWidth";
+import { EffectSetting, readEffectStack } from "@/lib/effects/settings";
 import {
   serializeSettingsYaml,
   serializeSubtitleSettings,
@@ -227,6 +228,8 @@ export type VideoSettings = {
     // Null while both shadow offsets are zero.
     shadow: Color | null;
   };
+  // The visual effects, in the order they are applied.
+  visualEffects: EffectSetting[];
 };
 
 // Define StoredSettings by overriding the color fields in VideoSettings
@@ -285,6 +288,7 @@ const DEFAULT_SETTINGS: VideoSettings = {
     outline: Color.parse("#000000"),
     shadow: null,
   },
+  visualEffects: [],
 };
 
 // The settings of the Fonts and Colors card, which Start Over puts back. Keep in sync with the card.
@@ -319,6 +323,7 @@ function defaultSettings(): VideoSettings {
     titleStyle: { ...DEFAULT_SETTINGS.titleStyle },
     font: { ...DEFAULT_SETTINGS.font },
     color: { ...DEFAULT_SETTINGS.color },
+    visualEffects: [...DEFAULT_SETTINGS.visualEffects],
   };
 }
 
@@ -703,6 +708,7 @@ export const useSettingsStore = defineStore("settings", () => {
       const newVideoOptions = {
         ...options,
         titleStyle: deserializeVoiceStyle(options.titleStyle ?? {}),
+        visualEffects: readEffectStack(options.visualEffects, "visualEffects", []) ?? [],
         color: {
           ...defaultSettings().color,
           ...Object.fromEntries(

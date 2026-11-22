@@ -35,6 +35,7 @@ import { VoiceId } from "@/lib/voices";
 import { SeparationModel, TrackSource } from "@/types";
 import { parseFileSource } from "@/lib/trackSources";
 import { hintFrequency } from "@/lib/notes";
+import { readEffectStack } from "@/lib/effects/settings";
 import { SEPARATION_MODELS } from "@/stores/media";
 import type { VideoSettings } from "@/stores/settings";
 
@@ -117,7 +118,8 @@ function settingsDocument({
   return document;
 }
 
-// The video options the subtitles have no trace of.
+// The video options that an import can't read back from the subtitles.
+// Effects are included because an import skips their events.
 const VIDEO_OPTIONS_OUTSIDE_SUBTITLES = [
   "restoreGaps",
   "gapPreRoll",
@@ -132,6 +134,7 @@ const VIDEO_OPTIONS_OUTSIDE_SUBTITLES = [
   "resolution",
   "frameRate",
   "quality",
+  "visualEffects",
 ];
 
 // The video options that shape the subtitles without always showing in them:
@@ -286,6 +289,7 @@ const KNOWN_VIDEO_OPTIONS = [
   "titleStyle",
   "color",
   "vocalSeparationModel",
+  "visualEffects",
 ];
 
 const COLOR_FIELDS = ["background", "primary", "secondary", "outline", "shadow"] as const;
@@ -752,6 +756,9 @@ function parseVideoOptions(raw: unknown, warnings: string[]): Partial<VideoSetti
       warnings.push("videoOptions.color: expected a mapping, ignoring it");
     }
   }
+
+  const effects = readEffectStack(raw.visualEffects, "videoOptions.visualEffects", warnings);
+  if (effects !== undefined) options.visualEffects = effects;
 
   return options;
 }

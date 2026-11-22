@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import yaml from "js-yaml";
 import Color from "buefy/src/utils/color";
 import {
@@ -10,7 +10,20 @@ import {
 } from "./settingsFile";
 import { VerticalAlignment } from "./timing";
 import type { VideoSettings } from "@/stores/settings";
+import type { EffectSetting } from "@/lib/effects/settings";
 import { BACKING_VOCALS_HQ_SEPARATOR_MODEL, NO_VOCALS_SEPARATOR_MODEL } from "@/stores/media";
+
+vi.mock("./effects/registry", async () => {
+  const { default: ball } = await import("../../plugins/bouncing-ball");
+  return { EFFECTS: [ball] };
+});
+
+const BALL: EffectSetting = {
+  id: "bouncing-ball",
+  version: "1.0.0",
+  enabled: true,
+  options: { landOn: "word", radius: 4.5, maxHeight: 10, fill: "#ffcc00" },
+};
 
 // A file shaped exactly like the one the Submit tab exports.
 const EXPORTED_FILE = yaml.dump({
@@ -414,6 +427,7 @@ describe("serializeSettingsYaml", () => {
       outlineWidth: 2,
       shadowX: 1,
       shadowY: -1,
+      visualEffects: [BALL],
     } as VideoSettings,
     voiceStyles: { Anna: { fontSize: 26, primary: Color.parse("#abcdef") }, Ben: {} },
   };
@@ -441,6 +455,7 @@ describe("serializeSettingsYaml", () => {
     expect(parsed.videoOptions.backgroundFit).toBe("fit");
     expect(Object.keys(parsed.voiceStyles ?? {})).toEqual(["Anna"]);
     expect(parsed.voiceStyles?.Anna.primary?.toString()).toBe("#abcdef");
+    expect(parsed.videoOptions.visualEffects).toEqual([BALL]);
   });
 
   test("writes the picked separation model at the top level only", () => {
@@ -508,6 +523,7 @@ describe("serializeSubtitleSettings", () => {
       resolution: "1080p",
       frameRate: 30,
       quality: "standard",
+      visualEffects: [BALL],
       font: { size: 33, name: "Verdana" },
       color: {
         background: Color.parse("#000000"),
@@ -535,6 +551,7 @@ describe("serializeSubtitleSettings", () => {
         resolution: "1080p",
         frameRate: 30,
         quality: "standard",
+        visualEffects: [BALL],
         color: { background: "#000000" },
         addTitleScreen: true,
         titleScreenDuration: 4,
