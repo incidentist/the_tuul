@@ -220,6 +220,8 @@ const EVENT_FIELDS = [
   "Text",
 ] as const;
 
+export const LYRICS_LAYER = 0;
+
 //
 // ASS Formatting helpers
 //
@@ -1402,7 +1404,7 @@ function lineEvents(
         ? karaokeText(syllables, line.shownFrom, spaces[row], highlight)
         : spaces[row] + syllables.map((s) => s.text).join(""));
     const event: Record<(typeof EVENT_FIELDS)[number], string | number> = {
-      Layer: 0,
+      Layer: LYRICS_LAYER,
       Start: floatToTimecode(line.shownFrom),
       End: floatToTimecode(line.shownUntil),
       Style: style,
