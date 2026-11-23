@@ -2,6 +2,7 @@
 // The arithmetic runs in a worker, so a rebuild doesn't freeze the page.
 
 import { MixLevels, Span } from "./gapRestore";
+import { startModuleWorker } from "./moduleWorker";
 import workerUrl from "./gapMix.worker.ts?worker&url";
 
 // The separator writes its stems at this rate, so the backing track is decoded without resampling.
@@ -63,25 +64,11 @@ let mixes: Mix[] = [];
 const MIXES_KEPT = 2;
 
 /**
- * Start the mix worker.
- */
-function startWorker(): Worker {
-  const url = new URL(workerUrl, import.meta.url);
-  if (url.origin === location.origin) {
-    return new Worker(url, { type: "module" });
-  }
-  // A worker must share the page's origin, which the scripts don't when FastAPI serves the page
-  // and Vite the scripts.
-  const loader = new Blob([`import ${JSON.stringify(url.href)};`], { type: "text/javascript" });
-  return new Worker(URL.createObjectURL(loader), { type: "module" });
-}
-
-/**
  * Send a request to the worker, starting it on first use.
  */
 function request(payload: GapMixPayload): Promise<GapMixResponse["result"]> {
   if (!worker) {
-    worker = startWorker();
+    worker = startModuleWorker(new URL(workerUrl, import.meta.url));
     worker.onmessage = ({ data }: MessageEvent<GapMixResponse>) => {
       const call = pending.get(data.id);
       pending.delete(data.id);
