@@ -4,6 +4,7 @@ import {
   getAlternateTrackParams,
   getFfmpegParams,
   getMkvMuxParams,
+  getPictureMuxParams,
   getTitleFrameParams,
   parseYouTubeTitle,
   fetchYouTubeVideo,
@@ -245,6 +246,33 @@ describe("getFfmpegParams", () => {
     expect(valueOf(args, "-t")).toBe("203.457");
     // Neither background ever ends, so -shortest would render forever.
     expect(args).not.toContain("-shortest");
+  });
+});
+
+describe("getPictureMuxParams", () => {
+  const OPTIONS = { audioDelayMs: 4000, durationSeconds: 30, metadata: METADATA };
+  const valueOf = (args: string[], name: string) => args[args.indexOf(name) + 1];
+
+  it("copies the compositor's video and delays the song", () => {
+    const args = getPictureMuxParams({ ...OPTIONS, codec: "avc" });
+
+    expect(valueOf(args, "-c:v")).toBe("copy");
+    expect(valueOf(args, "-filter_complex")).toBe("[1:a]adelay=delays=4000:all=1[aout]");
+    expect(valueOf(args, "-t")).toBe("30.000");
+    expect(args).not.toContain("-bsf:v");
+  });
+
+  it("mixes the hint tone in", () => {
+    const args = getPictureMuxParams({ ...OPTIONS, codec: "avc", hintTone: true });
+
+    expect(args.filter((arg) => arg === "-i")).toHaveLength(3);
+    expect(valueOf(args, "-filter_complex")).toContain("amix=inputs=2");
+  });
+
+  it("writes the color space into VP9, because browsers don't", () => {
+    const args = getPictureMuxParams({ ...OPTIONS, codec: "vp9" });
+
+    expect(valueOf(args, "-bsf:v")).toBe("vp9_metadata=color_space=bt709:color_range=tv");
   });
 });
 
