@@ -203,6 +203,15 @@ export const useMediaStore = defineStore("media", () => {
     return track && track.size > 0 ? track : null;
   }
 
+  // The vocals from the same separation as the video's backing track, or else the latest vocals,
+  // for example when that backing track was uploaded on its own.
+  const videoVocals = computed<Blob | null>(() => {
+    const vocals = separatedTrack.value?.vocals;
+    return vocals && vocals.size > 0
+      ? vocals
+      : trackFor("vocals", vocalSources.value.at(-1) ?? null);
+  });
+
   /**
    * Stores the pair as the latest from its source, replacing any it had before.
    * A pair with no audio on either side is dropped.
@@ -607,6 +616,7 @@ export const useMediaStore = defineStore("media", () => {
     trackPairs,
     renderTrackSource,
     separatedTrack,
+    videoVocals,
     vocalSources,
     backingSources,
     error,
