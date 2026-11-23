@@ -20,6 +20,8 @@ import {
   displayText,
   Highlight,
   HighlightMode,
+  karaokeText,
+  KaraokeSyllable,
 } from "./timing";
 import {
   LYRIC_MARKERS,
@@ -336,29 +338,25 @@ test("LyricSegment", () => {
 test("karaoke tags don't lose a centisecond to float error", () => {
   // In floats, 27.99 - 25.87 is 2.1199999, and 35.73 - 25.33 is 10.3999999.
   expect(new LyricSegment("▅", 25.87, 27.99).toAss()).toBe("{\\kf212}▅");
-  const line = new LyricsLine([new LyricSegment("With", 35.73, 35.97)]);
-  expect(line.decorateAssLine(line.segments, 25.33)).toBe("{\\k1040}{\\kf24}With");
+  const syllable = { text: "With", start: 35.73, end: 35.97, countIn: false };
+  expect(karaokeText([syllable], 25.33)).toBe("{\\k1040}{\\kf24}With");
 });
 
 describe("highlight modes", () => {
   // A count-in mark, then "Hel/lo_moon" with a pause inside "Hello", shown from 8 s.
-  const line = () =>
-    new LyricsLine([
-      new LyricSegment("{\\alpha&H00&}•", 9, 10, true),
-      new LyricSegment("Hel", 10, 10.3),
-      new LyricSegment("lo ", 10.5, 11),
-      new LyricSegment("moon", 11, 12),
-    ]);
+  const syllables: KaraokeSyllable[] = [
+    { text: "{\\alpha&H00&}•", start: 9, end: 10, countIn: true },
+    { text: "Hel", start: 10, end: 10.3, countIn: false },
+    { text: "lo ", start: 10.5, end: 11, countIn: false },
+    { text: "moon", start: 11, end: 12, countIn: false },
+  ];
   const highlight = (mode: HighlightMode): Highlight => ({
     mode,
     sung: "&H0000FF&",
     unsung: "&HFFFFFF&",
     widths: (fragments) => fragments.map((fragment) => fragment.trim().length * 10),
   });
-  const decorate = (mode?: HighlightMode) => {
-    const { segments } = line();
-    return line().decorateAssLine(segments, 8, "", mode && highlight(mode));
-  };
+  const decorate = (mode?: HighlightMode) => karaokeText(syllables, 8, "", mode && highlight(mode));
 
   test("sweeps each syllable by default", () => {
     expect(decorate("sweep")).toBe(decorate());

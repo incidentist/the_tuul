@@ -3,10 +3,10 @@ import {
   VerticalAlignment,
   type LyricsLine,
   type LyricsScreen,
-  type ScreenKind,
   type Timestamp,
   type VoiceTrackRender,
 } from "./timing";
+import type { ScreenKind } from "./scene";
 
 // A lyrics line where the video draws it, in subtitle canvas units, and when, in the render's time.
 export interface SlottedLine {

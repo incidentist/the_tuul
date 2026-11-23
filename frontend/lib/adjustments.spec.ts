@@ -13,6 +13,7 @@ import {
   compileLyricTimings,
   createMultiVoiceAssFile,
   createScreens,
+  createStyledScene,
   denormalizeTimestamps,
   LyricEvent,
   LyricSegment,
@@ -20,6 +21,7 @@ import {
   LyricsScreen,
   KaraokeOptions,
   CountInMode,
+  screenAssEvents,
   VerticalAlignment,
 } from "./timing";
 import { testLyrics, shortIntroTestEvents } from "./timing.spec";
@@ -78,6 +80,22 @@ const DEFAULT_ASS_OPTIONS = {
   Fontname: "Arial Narrow",
 };
 
+/**
+ * The screens' Dialogue events, in the default style.
+ */
+function assEvents(screens: LyricsScreen[]): string {
+  const styled = createStyledScene([
+    {
+      voice: "",
+      styleName: "Default",
+      displayParams: DEFAULT_ASS_OPTIONS,
+      screens,
+      options: DEFAULT_OPTIONS,
+    },
+  ]);
+  return styled.scene.screens.map((_, i) => screenAssEvents(styled, i)).join("");
+}
+
 test("addTitleScreenToShortIntroSong", () => {
   const titleScreenAss = `Dialogue: 0,0:00:00.00,0:00:04.00,Default,Singer,0,0,118,,Tüülin' Around
 Dialogue: 0,0:00:00.00,0:00:04.00,Default,Singer,0,0,148,,The Tüüls
@@ -88,9 +106,7 @@ Dialogue: 0,0:00:00.00,0:00:04.00,Default,Singer,0,0,148,,The Tüüls
   );
   const screensWithTitle = addTitleScreen(screens, "Tüülin' Around", "The Tüüls");
   expect(screensWithTitle.length).toBe(3);
-  expect(screensWithTitle[0].toAssEvents(DEFAULT_ASS_OPTIONS, DEFAULT_OPTIONS)).toBe(
-    titleScreenAss,
-  );
+  expect(assEvents([screensWithTitle[0]])).toBe(titleScreenAss);
   expect(screensWithTitle[0].audioDelay).toBe(4);
 });
 
@@ -536,9 +552,7 @@ test("addInstrumentalScreen", () => {
 Dialogue: 0,0:00:02.00,0:00:20.00,Default,Singer,0,0,133,,{\\k0}{\\kf1800}{\\p1}m 0 5 l 307 5 307 20 0 20{\\p0}
 Dialogue: 0,0:00:20.00,0:00:21.00,Default,Singer,0,0,133,,{\\k0}{\\kf100}screen two
 `;
-  expect(screens.map((s) => s.toAssEvents(DEFAULT_ASS_OPTIONS, DEFAULT_OPTIONS)).join("")).toBe(
-    ass,
-  );
+  expect(assEvents(screens)).toBe(ass);
   const instrumentalScreen: LyricsScreen = screens[1];
   expect(instrumentalScreen.startTimestamp).toBeTruthy();
 });
@@ -567,9 +581,7 @@ Dialogue: 0,0:00:20.00,0:00:21.00,Default,Singer,0,0,133,,{\\k0}{\\kf100}screen 
 Dialogue: 0,0:00:21.00,0:00:30.00,Default,Singer,0,0,133,,{\\k0}{\\kf900}{\\p1}m 0 5 l 307 5 307 20 0 20{\\p0}
 Dialogue: 0,0:00:30.00,0:00:31.00,Default,Singer,0,0,133,,{\\k0}{\\kf100}screen three
 `;
-  expect(screens.map((s) => s.toAssEvents(DEFAULT_ASS_OPTIONS, DEFAULT_OPTIONS)).join("")).toBe(
-    ass,
-  );
+  expect(assEvents(screens)).toBe(ass);
 });
 
 test("addInstrumentalScreens survives a gap that rounds past the next line", () => {
@@ -1076,7 +1088,9 @@ describe("LyricsLine.adjustTimestamps", () => {
   it("draws a stored display start of 0 from 0", () => {
     const line = new LyricsLine([new LyricSegment("a", 1, 2)]);
     line.customDisplayStartTime = 0;
+    const screen = new LyricsScreen([line]);
+    screen.startTimestamp = 5;
 
-    expect(line.toAssEvents(5, 10, "Default", [0])[0]).toMatch(/^Dialogue: 0,0:00:00\.00,/);
+    expect(assEvents([screen])).toMatch(/^Dialogue: 0,0:00:00\.00,/);
   });
 });

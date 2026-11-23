@@ -1,7 +1,8 @@
 // Joining the rows the app writes for a line back into one event, as an import reads lines.
 
 import { AssEvent, parseKaraoke } from "./ass";
-import { ROW_MARKERS, RowStart } from "./timing";
+import type { RowStart } from "./scene";
+import { ROW_MARKERS } from "./timing";
 
 const ROW_STARTS = Object.entries(ROW_MARKERS) as [RowStart, string][];
 

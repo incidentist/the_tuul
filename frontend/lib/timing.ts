@@ -53,6 +53,7 @@ import {
 } from "./voiceStyle";
 import { isEqual, map, method, isNumber, range, sortBy, uniq } from "lodash-es";
 import { default as BuefyColor } from "buefy/src/utils/color";
+import type { RowStart, Scene, SceneLine, ScreenKind, SyllableKind } from "./scene";
 // This import must stay type-only,
 // because timedSegments imports parseLyrics from here at runtime.
 import type { TimedSegment } from "./timedSegments";
@@ -553,10 +554,6 @@ export class LyricSegmentIterator {
   }
 }
 
-// Why a segment starts a row of its line: a `|` in the lyrics, or a wrap,
-// which may fall inside a syllable that was split in two to make it.
-export type RowStart = "break" | "wrap" | "wrapInSyllable";
-
 // What an event that continues a line starts with.
 // It draws nothing, and tells an import how to join the event to the one before.
 export const ROW_MARKERS: Record<RowStart, string> = {
@@ -605,8 +602,6 @@ export class LyricSegment {
     return `{\\kf${durationInCentiseconds}}${this.text}`;
   }
 }
-
-export type ScreenKind = "lyrics" | "title" | "instrumental";
 
 // What a lyrics line needs to highlight its syllables in any mode.
 export interface Highlight {
@@ -676,6 +671,78 @@ function spreadOverWords(chunks: KaraokeChunk[], widths: Highlight["widths"]): v
     });
     word.filter((i) => chunks[i].text === "").forEach((i) => (chunks[i].dropped = true));
   }
+}
+
+// A syllable and the times for its karaoke tag.
+export interface KaraokeSyllable {
+  // The ASS text, including override tags and drawings.
+  text: string;
+  start: Timestamp;
+  end: Timestamp;
+  countIn: boolean;
+}
+
+/**
+ * Write a row's text with a karaoke tag before each syllable.
+ * The tags follow the highlight's mode. Without a highlight, every syllable is swept.
+ * Each syllable keeps its own tag and duration, from which an import reads the timings.
+ * As an exception, a sweep by word spreads the word's time over its syllables.
+ * "word-instant" and "none" set the colors with override tags, because the export's libass
+ * doesn't support `\kt`.
+ */
+export function karaokeText(
+  syllables: KaraokeSyllable[],
+  displayStartTime: Timestamp,
+  leadInText = "",
+  highlight?: Highlight,
+): string {
+  const mode = highlight?.mode ?? "sweep";
+  // The line starts with a tag that holds the karaoke back until the first syllable.
+  let singStartDelay = toCentiseconds(syllables[0].start) - toCentiseconds(displayStartTime);
+  if (singStartDelay < 0) {
+    const text = syllables.map((s) => s.text).join("");
+    console.error(`Negative line startTime: ${text}: ${singStartDelay}`);
+    singStartDelay = 0;
+  }
+  const chunks: KaraokeChunk[] = [];
+  let previousEnd: number | undefined = undefined;
+  for (const s of syllables) {
+    if (previousEnd !== undefined && previousEnd < s.start) {
+      const duration = toCentiseconds(s.start) - toCentiseconds(previousEnd);
+      chunks.push({ text: "", duration, countIn: false });
+    }
+    const duration = toCentiseconds(s.end) - toCentiseconds(s.start);
+    chunks.push({ text: s.text, duration, countIn: s.countIn });
+    previousEnd = s.end;
+  }
+  if (highlight && mode === "word-sweep") {
+    spreadOverWords(chunks, highlight.widths);
+  }
+  const wordStarts = new Set(karaokeWords(chunks).map((word) => word[0]));
+  const tag = mode === "sweep" || mode === "word-sweep" ? "kf" : "k";
+
+  // libass doesn't sweep a syllable that starts with whitespace, so that goes in the lead-in.
+  let line = `{\\k${singStartDelay}}` + leadInText;
+  let clock = singStartDelay;
+  let lyricsStarted = false;
+  chunks.forEach((chunk, i) => {
+    if (chunk.dropped) return;
+    let tags = `\\${tag}${chunk.duration}`;
+    if (highlight && !chunk.countIn && chunk.text !== "") {
+      const { sung, unsung } = highlight;
+      // With both colors the same, the karaoke tags time the syllables but change nothing.
+      if (mode === "none" && !lyricsStarted) {
+        tags += `\\1c${unsung}`;
+      } else if (mode === "word-instant" && wordStarts.has(i)) {
+        const at = clock * 10;
+        tags += `\\1c${unsung}\\2c${unsung}\\t(${at},${at + 1},\\1c${sung}\\2c${sung})`;
+      }
+      lyricsStarted = true;
+    }
+    line += `{${tags}}${chunk.text}`;
+    clock += chunk.duration;
+  });
+  return line;
 }
 
 export type LineSpacing = Pick<KaraokeOptions, "lineSpacing" | "topMargin">;
@@ -825,54 +892,6 @@ export class LyricsScreen {
     return Math.round(firstLineTopMargin + slot * lineHeight);
   }
 
-  toAssEvents(
-    formatParams: Record<string, unknown>,
-    videoOptions: KaraokeOptions,
-    styleName: string = "Default",
-    actor: string = "Singer",
-    widths: Highlight["widths"] = (fragments) => fragments.map((fragment) => fragment.length),
-  ) {
-    const self = this;
-    const shadow = shadowTags(videoOptions);
-    // The alignment lays out the lyrics. The title screen stays centred.
-    const alignment =
-      this.kind === "title" ? VerticalAlignment.Middle : videoOptions.verticalAlignment;
-    // A sweep tells singers to sing, so the title is drawn without one.
-    const sweep = this.kind !== "title";
-    const colorTag = (key: string) => `&H${String(formatParams[key]).slice(-6)}&`;
-    // Only lyrics follow the mode. The instrumental bar shows how long the break has left,
-    // so it always sweeps.
-    const highlight: Highlight | undefined =
-      this.kind === "lyrics"
-        ? {
-            mode: videoOptions.highlightMode ?? DEFAULT_HIGHLIGHT_MODE,
-            sung: colorTag("PrimaryColour"),
-            unsung: colorTag("SecondaryColour"),
-            widths,
-          }
-        : undefined;
-    const rowTops = (i: number) =>
-      range(self.slotOf(i), self.endSlotOf(i)).map((slot) =>
-        self.getLineY(slot, formatParams["Fontsize"] as number, alignment, videoOptions),
-      );
-    return (
-      this.lines
-        .flatMap((l, i) =>
-          l.toAssEvents(
-            self.startTimestamp ?? 0,
-            self.endTimestamp,
-            styleName,
-            rowTops(i),
-            shadow,
-            actor,
-            sweep,
-            highlight,
-          ),
-        )
-        .join("\n") + "\n"
-    );
-  }
-
   adjustTimestamps(adjustment: number): LyricsScreen {
     const lines = map(this.lines, method("adjustTimestamps", adjustment));
     const screen = new LyricsScreen(lines, this.audioDelay);
@@ -994,132 +1013,6 @@ export class LyricsLine {
 
   addSegmentsToFront(newSegments: LyricSegment[]) {
     this.segments.unshift(...newSegments);
-  }
-
-  /**
-   * The line's text with a karaoke tag before each syllable, in the highlight's mode, or swept
-   * without one.
-   * Every mode keeps each syllable's own tag and duration, which an import reads the timings from,
-   * except that a word's sweep spreads the word's time over its syllables. Instant by word and
-   * none set the colors with override tags instead of `\kt`, which the export's libass lacks.
-   */
-  decorateAssLine(
-    segments: LyricSegment[],
-    displayStartTime: Timestamp,
-    leadInText = "",
-    highlight?: Highlight,
-  ): string {
-    const mode = highlight?.mode ?? "sweep";
-    // The line starts with a tag that holds the karaoke back until the first syllable.
-    let singStartDelay = toCentiseconds(segments[0].timestamp) - toCentiseconds(displayStartTime);
-    if (singStartDelay < 0) {
-      console.error(`Negative line startTime: ${this}: ${singStartDelay}`);
-      singStartDelay = 0;
-    }
-    const chunks: KaraokeChunk[] = [];
-    let previousEnd: number | undefined = undefined;
-    for (const s of segments) {
-      if (previousEnd !== undefined && previousEnd < s.timestamp) {
-        const duration = toCentiseconds(s.timestamp) - toCentiseconds(previousEnd);
-        chunks.push({ text: "", duration, countIn: false });
-      }
-      const duration = toCentiseconds(s.endTimestamp ?? 0) - toCentiseconds(s.timestamp);
-      chunks.push({ text: s.text, duration, countIn: s.countIn });
-      previousEnd = s.endTimestamp;
-    }
-    if (highlight && mode === "word-sweep") {
-      spreadOverWords(chunks, highlight.widths);
-    }
-    const wordStarts = new Set(karaokeWords(chunks).map((word) => word[0]));
-    const tag = mode === "sweep" || mode === "word-sweep" ? "kf" : "k";
-
-    // libass doesn't sweep a syllable that starts with whitespace, so that goes in the lead-in.
-    let line = `{\\k${singStartDelay}}` + leadInText;
-    let clock = singStartDelay;
-    let lyricsStarted = false;
-    chunks.forEach((chunk, i) => {
-      if (chunk.dropped) return;
-      let tags = `\\${tag}${chunk.duration}`;
-      if (highlight && !chunk.countIn && chunk.text !== "") {
-        const { sung, unsung } = highlight;
-        // With both colors the same, the karaoke tags time the syllables but change nothing.
-        if (mode === "none" && !lyricsStarted) {
-          tags += `\\1c${unsung}`;
-        } else if (mode === "word-instant" && wordStarts.has(i)) {
-          const at = clock * 10;
-          tags += `\\1c${unsung}\\2c${unsung}\\t(${at},${at + 1},\\1c${sung}\\2c${sung})`;
-        }
-        lyricsStarted = true;
-      }
-      line += `{${tags}}${chunk.text}`;
-      clock += chunk.duration;
-    });
-    return this.addAssFades(line);
-  }
-
-  /**
-   * The line's Dialogue events, one per row, each at the top given for its row.
-   */
-  toAssEvents(
-    screenStart: Timestamp,
-    screenEnd: Timestamp,
-    style: string,
-    rowTops: number[],
-    tags: string = "",
-    actor: string = "Singer",
-    sweep: boolean = true,
-    highlight?: Highlight,
-  ): string[] {
-    if (isNaN(this.timestamp) || isNaN(screenStart) || isNaN(screenEnd)) {
-      console.error("NaN value for line", this.toString(), screenStart, screenEnd);
-      throw Error("NaN value for timestamp");
-    }
-    const displayStart = this.customDisplayStartTime ?? screenStart;
-    const displayEnd = this.customDisplayEndTime ?? screenEnd;
-    const rows = this.rows;
-    // The whitespace between two rows starts the second, since a reader may trim the end of the
-    // line that holds the first. libass draws whitespace at neither end of a row.
-    const spaces = rows.map(() => "");
-    for (let row = 1; row < rows.length; row++) {
-      const previous = rows[row - 1];
-      const last = previous[previous.length - 1];
-      const [space] = last.text.match(/\s+$/) ?? [""];
-      if (space) {
-        previous[previous.length - 1] = last.withText(last.text.slice(0, -space.length));
-        spaces[row] = space;
-      }
-    }
-    return rows.map((segments, row) => {
-      const text =
-        (row > 0 ? ROW_MARKERS[segments[0].rowStart!] : "") +
-        tags +
-        (sweep
-          ? this.decorateAssLine(segments, displayStart, spaces[row], highlight)
-          : this.addAssFades(spaces[row] + segments.map((s) => s.text).join("")));
-      const event: Record<(typeof EVENT_FIELDS)[number], string | number> = {
-        Layer: 0,
-        Start: floatToTimecode(displayStart),
-        End: floatToTimecode(displayEnd),
-        Style: style,
-        Name: actor,
-        MarginL: 0,
-        MarginR: 0,
-        MarginV: rowTops[row],
-        Effect: "",
-        Text: text,
-      };
-      return `Dialogue: ${EVENT_FIELDS.map((field) => event[field]).join(",")}`;
-    });
-  }
-
-  addAssFades(assLine: string): string {
-    if (this.fadeInDuration == 0 && this.fadeOutDuration == 0) {
-      return assLine;
-    }
-    return (
-      `{\\fad(${Math.floor(this.fadeInDuration * 1000)},${Math.floor(this.fadeOutDuration * 1000)})}` +
-      assLine
-    );
   }
 
   adjustTimestamps(adjustment: number): LyricsLine {
@@ -1320,23 +1213,264 @@ export interface VoiceTrackRender {
   options: KaraokeOptions;
 }
 
-// Render one ASS document from one or more styled tracks. Each track contributes its own
-// [V4+ Styles] row and its screens' events, tagged with that track's style. All tracks
-// share the same style field set (Format line), since displayParams always has every key.
-function renderAssDocument(
-  tracks: VoiceTrackRender[],
-  fonts: FontLibrary,
-  projectSettings?: string,
-): string {
-  const formatKeys = Object.keys(tracks[0].displayParams);
-  const titled = tracks[0].screens.some((screen) => screen.kind === "title");
-  const titleOptions = titled ? ownTitleOptions(tracks[0].options) : null;
+// The style of a voice's screens.
+export interface SceneStyle {
+  styleName: string;
+  displayParams: Record<string, unknown>;
+  options: KaraokeOptions;
+}
+
+// A scene and the styles to draw it with.
+export interface StyledScene {
+  scene: Scene;
+  // Indexed like the scene's voices.
+  styles: SceneStyle[];
+  // Null when the title screen uses the first voice's style.
+  titleStyle: SceneStyle | null;
+  // The ASS text of each scene syllable, including override tags and drawings.
+  assTexts: string[];
+}
+
+/**
+ * Get a syllable's plain text from its ASS text, without override blocks or drawings.
+ */
+function plainText(ass: string): string {
+  let drawing = false;
+  let text = "";
+  for (const [chunk, block] of ass.matchAll(/(\{[^}]*\})|[^{]+|\{/g)) {
+    if (block) {
+      const scale = /\\p(\d+)/.exec(block);
+      drawing = scale ? Number(scale[1]) > 0 : drawing;
+    } else if (!drawing) {
+      text += chunk;
+    }
+  }
+  return text;
+}
+
+function syllableKind(screen: LyricsScreen, segment: LyricSegment): SyllableKind {
+  if (screen.kind === "title") {
+    return "title";
+  }
+  if (screen.kind === "instrumental") {
+    return "bar";
+  }
+  return segment.countIn ? "countIn" : "sung";
+}
+
+/**
+ * Create the scene of the laid-out voices, with the styles to draw it with.
+ * `backgroundOffset` only affects the time map, so it isn't needed to write the subtitles.
+ */
+export function createStyledScene(renders: VoiceTrackRender[], backgroundOffset = 0): StyledScene {
+  const titled = renders[0]?.screens.some((screen) => screen.kind === "title") ?? false;
+  const titleOptions = titled ? ownTitleOptions(renders[0].options) : null;
   const titleStyle = titleOptions && {
     styleName: TITLE_STYLE_NAME,
     displayParams: buildDisplayParams(optionsToFormatParams(titleOptions), TITLE_STYLE_NAME),
     options: titleOptions,
   };
-  const styleLines = [...tracks, ...(titleStyle ? [titleStyle] : [])]
+  const scene: Scene = {
+    canvas: { width: SUBTITLE_CANVAS.width, height: SUBTITLE_CANVAS.height },
+    timeMap: { songDelay: renders.length > 0 ? songOffset(renders[0]) : 0, backgroundOffset },
+    voices: renders.map(({ voice }) => ({ name: voice })),
+    screens: [],
+    lines: [],
+    syllables: [],
+  };
+  const assTexts: string[] = [];
+  // A segment shown in two places is the same object in both.
+  const segments = new Map<LyricSegment, number>();
+  renders.forEach((render, voice) => {
+    for (const screen of render.screens) {
+      const { displayParams, options } =
+        screen.kind === "title" && titleStyle ? titleStyle : render;
+      // The alignment lays out the lyrics. The title screen stays centred.
+      const alignment =
+        screen.kind === "title" ? VerticalAlignment.Middle : options.verticalAlignment;
+      const start = screen.startTimestamp ?? 0;
+      const end = screen.endTimestamp;
+      const zone = screen.verticalZone;
+      scene.screens.push({
+        kind: screen.kind,
+        voice,
+        start,
+        end,
+        lane: zone ? { top: zone.top, height: zone.height } : null,
+      });
+      screen.lines.forEach((line, lineInScreen) => {
+        const tops = range(screen.slotOf(lineInScreen), screen.endSlotOf(lineInScreen)).map(
+          (slot) => screen.getLineY(slot, displayParams.Fontsize as number, alignment, options),
+        );
+        const where = { voice, screen: scene.screens.length - 1, line: scene.lines.length };
+        const rows = line.rows.map((row, rowInLine) => ({
+          top: tops[rowInLine],
+          ...(rowInLine > 0 ? { startedBy: row[0].rowStart } : {}),
+          syllables: row.map((segment) => {
+            if (!segments.has(segment)) {
+              segments.set(segment, segments.size);
+            }
+            assTexts.push(segment.text);
+            return (
+              scene.syllables.push({
+                segment: segments.get(segment)!,
+                kind: syllableKind(screen, segment),
+                text: plainText(segment.text),
+                start: segment.timestamp,
+                end: segment.endTimestamp ?? segment.timestamp,
+                ...where,
+                row: rowInLine,
+              }) - 1
+            );
+          }),
+        }));
+        scene.lines.push({
+          voice,
+          screen: where.screen,
+          shownFrom: line.customDisplayStartTime ?? start,
+          shownUntil: line.customDisplayEndTime ?? end,
+          fadeIn: line.fadeInDuration,
+          fadeOut: line.fadeOutDuration,
+          rows,
+        });
+      });
+    }
+  });
+  return {
+    scene,
+    styles: renders.map(({ styleName, displayParams, options }) => ({
+      styleName,
+      displayParams,
+      options,
+    })),
+    titleStyle,
+    assTexts,
+  };
+}
+
+function fadeTag({ fadeIn, fadeOut }: SceneLine): string {
+  if (fadeIn == 0 && fadeOut == 0) {
+    return "";
+  }
+  return `{\\fad(${Math.floor(fadeIn * 1000)},${Math.floor(fadeOut * 1000)})}`;
+}
+
+/**
+ * Write the line's Dialogue events, one per row.
+ */
+function lineEvents(
+  { scene, assTexts }: StyledScene,
+  line: SceneLine,
+  style: string,
+  tags: string,
+  actor: string,
+  sweep: boolean,
+  highlight?: Highlight,
+): string[] {
+  const screen = scene.screens[line.screen];
+  const first = line.rows[0]?.syllables[0];
+  const start = first === undefined ? 0 : scene.syllables[first].start;
+  if (isNaN(start) || isNaN(screen.start) || isNaN(screen.end)) {
+    console.error("NaN value for line", line, screen);
+    throw Error("NaN value for timestamp");
+  }
+  const rows = line.rows.map(({ syllables }) =>
+    syllables.map((i): KaraokeSyllable => ({
+      text: assTexts[i],
+      start: scene.syllables[i].start,
+      end: scene.syllables[i].end,
+      countIn: scene.syllables[i].kind === "countIn",
+    })),
+  );
+  // The whitespace between two rows starts the second, since a reader may trim the end of the
+  // line that holds the first. libass draws whitespace at neither end of a row.
+  const spaces = rows.map(() => "");
+  for (let row = 1; row < rows.length; row++) {
+    const last = rows[row - 1][rows[row - 1].length - 1];
+    const [space] = last.text.match(/\s+$/) ?? [""];
+    if (space) {
+      last.text = last.text.slice(0, -space.length);
+      spaces[row] = space;
+    }
+  }
+  return rows.map((syllables, row) => {
+    const text =
+      (row > 0 ? ROW_MARKERS[line.rows[row].startedBy!] : "") +
+      tags +
+      fadeTag(line) +
+      (sweep
+        ? karaokeText(syllables, line.shownFrom, spaces[row], highlight)
+        : spaces[row] + syllables.map((s) => s.text).join(""));
+    const event: Record<(typeof EVENT_FIELDS)[number], string | number> = {
+      Layer: 0,
+      Start: floatToTimecode(line.shownFrom),
+      End: floatToTimecode(line.shownUntil),
+      Style: style,
+      Name: actor,
+      MarginL: 0,
+      MarginR: 0,
+      MarginV: line.rows[row].top,
+      Effect: "",
+      Text: text,
+    };
+    return `Dialogue: ${EVENT_FIELDS.map((field) => event[field]).join(",")}`;
+  });
+}
+
+export function screenStyle(
+  { scene, styles, titleStyle }: StyledScene,
+  screen: number,
+): SceneStyle {
+  const { kind, voice } = scene.screens[screen];
+  return kind === "title" && titleStyle ? titleStyle : styles[voice];
+}
+
+export function screenAssEvents(
+  styled: StyledScene,
+  screen: number,
+  widths: Highlight["widths"] = (fragments) => fragments.map((fragment) => fragment.length),
+): string {
+  const { scene } = styled;
+  const { kind, voice } = scene.screens[screen];
+  const { styleName, displayParams, options } = screenStyle(styled, screen);
+  // The actor field ends at a comma, and an import reads the voice back from it.
+  const actor = scene.voices[voice].name.replace(/,/g, " ").trim() || "Singer";
+  // A sweep tells singers to sing, so the title is drawn without one.
+  const sweep = kind !== "title";
+  const colorTag = (key: string) => `&H${String(displayParams[key]).slice(-6)}&`;
+  // Only lyrics follow the mode. The instrumental bar shows how long the break has left,
+  // so it always sweeps.
+  const highlight: Highlight | undefined =
+    kind === "lyrics"
+      ? {
+          mode: options.highlightMode ?? DEFAULT_HIGHLIGHT_MODE,
+          sung: colorTag("PrimaryColour"),
+          unsung: colorTag("SecondaryColour"),
+          widths,
+        }
+      : undefined;
+  const shadow = shadowTags(options);
+  return (
+    scene.lines
+      .filter((line) => line.screen === screen)
+      .flatMap((line) => lineEvents(styled, line, styleName, shadow, actor, sweep, highlight))
+      .join("\n") + "\n"
+  );
+}
+
+/**
+ * Render one ASS document from a scene. Each voice contributes its own [V4+ Styles] row and its
+ * screens' events, tagged with that voice's style. All voices share the same style field set
+ * (Format line), since displayParams always has every key.
+ */
+export function renderAssDocument(
+  styled: StyledScene,
+  fonts: FontLibrary,
+  projectSettings?: string,
+): string {
+  const { scene, styles, titleStyle } = styled;
+  const formatKeys = Object.keys(styles[0].displayParams);
+  const styleLines = [...styles, ...(titleStyle ? [titleStyle] : [])]
     .map((t) => `Style: ${formatKeys.map((k) => t.displayParams[k]).join(",")}`)
     .join("\n");
   // The canvas the line positions in getLineY were computed against.
@@ -1356,7 +1490,7 @@ PlayResY: ${videoHeight}
 ScaledBorderAndShadow: yes
 YCbCr Matrix: None
 WrapStyle: 2
-Audio Delay: ${songOffset(tracks[0]).toFixed(3)}
+Audio Delay: ${scene.timeMap.songDelay.toFixed(3)}
 ${projectSettings ? `${PROJECT_SETTINGS_KEY}: ${projectSettings}\n` : ""}
 [V4+ Styles]
 Format: ${formatKeys.join(", ")}
@@ -1365,19 +1499,14 @@ ${styleLines}
 [Events]
 Format: ${EVENT_FIELDS.join(", ")}
 `;
-  for (const track of tracks) {
-    // The actor field ends at a comma, and an import reads the voice back from it.
-    const actor = track.voice.replace(/,/g, " ").trim() || "Singer";
-    for (const screen of track.screens) {
-      const { displayParams, styleName, options } =
-        screen.kind === "title" && titleStyle ? titleStyle : track;
-      const fontName = displayParams.Fontname as string;
-      const widths = (fragments: string[]) =>
-        fonts.widths(fragments, fontName, displayParams.Fontsize as number);
-      const events = screen.toAssEvents(displayParams, options, styleName, actor, widths);
-      assText += withFallbackFonts(events, fontName, fonts.covered(fontName));
-    }
-  }
+  scene.screens.forEach((_, screen) => {
+    const { displayParams } = screenStyle(styled, screen);
+    const fontName = displayParams.Fontname as string;
+    const widths = (fragments: string[]) =>
+      fonts.widths(fragments, fontName, displayParams.Fontsize as number);
+    const events = screenAssEvents(styled, screen, widths);
+    assText += withFallbackFonts(events, fontName, fonts.covered(fontName));
+  });
   return assText;
 }
 
@@ -1389,7 +1518,7 @@ function createSubtitles(
 ): string {
   const displayParams = buildDisplayParams(formatParams, "Default");
   return renderAssDocument(
-    [{ voice: "", styleName: "Default", displayParams, screens, options }],
+    createStyledScene([{ voice: "", styleName: "Default", displayParams, screens, options }]),
     fonts,
   );
 }
@@ -1715,7 +1844,7 @@ export function createMultiVoiceAssFile(
     return "";
   }
   return renderAssDocument(
-    layOutVoices(tracks, songDuration, title, artist, fonts),
+    createStyledScene(layOutVoices(tracks, songDuration, title, artist, fonts)),
     fonts,
     projectSettings,
   );
