@@ -685,6 +685,9 @@
       <b-message v-if="!canCreateVideo" type="is-info" :closable="false">
         {{ missingStepsMessage }}
       </b-message>
+      <b-message v-else-if="encoderWarning" type="is-warning" :closable="false">
+        {{ encoderWarning }}
+      </b-message>
       <create-video-button
         :submitting="isSubmitting"
         :disabled="!canCreateVideo"
@@ -704,7 +707,7 @@
         <source-file-download-links
           :lyrics="lyricText"
           :timings="timingsText"
-          :subtitles="allVoicesSubtitles()"
+          :subtitles="allVoicesSubtitles() ? videoSubtitles : undefined"
           :settings="settingsYaml"
           :fonts="usedFontFiles"
           :tracks="mediaStore.trackPairs ?? []"
@@ -840,14 +843,23 @@ import { applyVoiceStyle } from "@/lib/voiceStyle";
 import { restoredBacking } from "@/lib/gapMix";
 import { HIGHEST_HINT_FREQUENCY, LOWEST_HINT_FREQUENCY, hintFrequency } from "@/lib/notes";
 import { debounce } from "lodash-es";
+import { PictureFormat, pictureFormat } from "@/lib/compositor/exportFrames";
 import type { CompositorInput } from "@/lib/compositor/inputs";
+import {
+  CANNOT_ENCODE_MESSAGE,
+  CompositorScene,
+  findSupportedCodec,
+  VP9_FALLBACK_MESSAGE,
+} from "@/lib/compositor/videoExport";
 import type { LayoutOverlay } from "@/lib/effects/layoutOverlay";
 import type { LayoutProbeDocument } from "@/lib/effects/layoutProbe";
 import {
   compositorInput,
+  effectEvents,
   forcesCompositor,
   layoutOverlay,
   memoizedEffectEvents,
+  needsCompositor,
   ProbedLayout,
   probeLayout,
   probeMatches,
@@ -977,6 +989,8 @@ export default defineComponent({
       // The errors of the effects that failed in the preview, by effect id.
       effectErrors: {} as Record<string, string>,
       forcesCompositor: forcesCompositor(),
+      // A warning about the browser's video encoder, or null when there is none.
+      encoderWarning: null as string | null,
     };
   },
   created() {
@@ -1000,6 +1014,28 @@ export default defineComponent({
         if (request === this.featureRequest) {
           this.previewFeatures = features;
         }
+      },
+      immediate: true,
+    },
+    pictureFormat: {
+      async handler(format: PictureFormat | null) {
+        // The codec is undefined when it couldn't be determined.
+        const codec =
+          format &&
+          (await findSupportedCodec(format).catch((error) => {
+            console.warn("Couldn't check which codecs the browser can encode", error);
+            return undefined;
+          }));
+        // The result is ignored if the format has changed in the meantime.
+        if (format !== this.pictureFormat) {
+          return;
+        }
+        const encodesAvc = !format || codec === undefined || codec === "avc";
+        this.encoderWarning = encodesAvc
+          ? null
+          : codec === "vp9"
+            ? VP9_FALLBACK_MESSAGE
+            : CANNOT_ENCODE_MESSAGE;
       },
       immediate: true,
     },
@@ -1226,6 +1262,17 @@ export default defineComponent({
       const previous = this.probeFailed ? null : this.probed;
       return document && (reuseProbe(this.probed, document, this.fontMap) ?? previous);
     },
+    compositorEffects(): ActiveEffect[] {
+      return this.activeEffects.filter(({ effect }) => needsCompositor(effect));
+    },
+    // The format that the compositor encodes the video in, or null when FFmpeg renders it.
+    pictureFormat(): PictureFormat | null {
+      if (this.compositorEffects.length === 0) {
+        return null;
+      }
+      const { resolution, frameRate, quality } = this.renderOptions;
+      return pictureFormat({ ...RESOLUTIONS[resolution], frameRate }, quality);
+    },
     previewCompositorInput(): CompositorInput | null {
       const probed = this.previewProbed;
       if (!probed || !this.showPreviewEffects || this.compositorFailed) {
@@ -1303,6 +1350,56 @@ export default defineComponent({
         });
       this.runningProbe = markRaw({ document, fonts, result });
       return result;
+    },
+    /**
+     * Prepares the subtitles with the effects' events, and the compositor's input if it is needed.
+     * The effects are left out when the probe fails, so that the video can still be made.
+     */
+    async prepareVideoInputs(): Promise<{ subtitles: string; compositor: CompositorScene | null }> {
+      const subtitles = this.allVoicesSubtitles();
+      const ready = await this.loadActiveEffects();
+      if (!ready) {
+        return { subtitles, compositor: null };
+      }
+      const { probed, effects, features } = ready;
+      const input = compositorInput(probed, effects, features, {
+        force: this.forcesCompositor,
+        isProbeCurrent: true,
+      });
+      return {
+        subtitles: withEffectEvents(subtitles, effectEvents(probed, effects, features)),
+        compositor: input && { input: markRaw(input), subtitles },
+      };
+    },
+    /**
+     * Gets the video's subtitles for a download.
+     * Plugins draw nothing in the subtitles, so they aren't loaded when there are no other effects.
+     */
+    async videoSubtitles(): Promise<string> {
+      return this.activeEffects.every(({ effect }) => isInstalledPlugin(effect))
+        ? this.allVoicesSubtitles()
+        : (await this.prepareVideoInputs()).subtitles;
+    },
+    /**
+     * Loads everything that the enabled effects need.
+     * Returns null when no effect is enabled or the probe fails.
+     */
+    async loadActiveEffects(): Promise<{
+      effects: ActiveEffect[];
+      probed: ProbedLayout;
+      features: EffectFeatures;
+    } | null> {
+      const effects = this.activeEffects;
+      // This tab's own document may be outdated, since the tab may be hidden.
+      const document = effects.length > 0 ? this.timingsStore.layoutProbeDocument() : null;
+      if (!document) {
+        return null;
+      }
+      const [probed, features] = await Promise.all([
+        this.getProbedLayout(document),
+        loadFeatures(effects, this.featureSources),
+      ]);
+      return probed && { effects, probed, features };
     },
     /**
      * Put a symbol into the count-in text where the cursor was, replacing any selection.
@@ -1400,6 +1497,10 @@ export default defineComponent({
         this.videoProgress = 0;
         this.creationStep = "";
         const videoOptions = { createTitleScreens: true, ...this.renderOptions };
+        const format = this.pictureFormat;
+        if (format && !(await abortable(findSupportedCodec(format), abort.signal))) {
+          throw new Error(CANNOT_ENCODE_MESSAGE);
+        }
         let audio: VideoAudio;
         if (this.rendersFullTrack) {
           const pair = this.mediaStore.separatedTrack;
@@ -1425,10 +1526,12 @@ export default defineComponent({
         }
         this.creationPhase = CreationPhase.CreatingVideo;
         this.waitingForSeparation = false;
+        const { subtitles, compositor } = await abortable(this.prepareVideoInputs(), abort.signal);
         const { video: videoFile, titleFrame } = await video.createVideo({
           ...audio,
           background: videoOptions.useBackground ? this.background : null,
-          subtitles: this.allVoicesSubtitles(),
+          subtitles,
+          compositor,
           timeMap: this.timingsStore.timeMap,
           hintTone: this.hintTone,
           titleFrameTime: this.timingsStore.titleFrameTime,
@@ -1445,7 +1548,7 @@ export default defineComponent({
             this.creationStep = step;
           },
         });
-        await this.zipAndSendFiles(videoFile, titleFrame, abort.signal);
+        await this.zipAndSendFiles(videoFile, titleFrame, subtitles, abort.signal);
       } catch (e) {
         if (!abort.signal.aborted) {
           console.error(e);
@@ -1515,6 +1618,7 @@ export default defineComponent({
     async zipAndSendFiles(
       videoBlob: Uint8Array,
       titleFrame: Uint8Array | null,
+      subtitles: string,
       signal?: AbortSignal,
     ) {
       signal?.throwIfAborted();
@@ -1523,7 +1627,7 @@ export default defineComponent({
       if (titleFrame) {
         zip.file(TITLE_FRAME_ENTRY_NAME, titleFrame);
       }
-      zip.file("subtitles.ass", this.allVoicesSubtitles());
+      zip.file("subtitles.ass", subtitles);
       zip.file("lyrics.txt", this.lyricText);
       zip.file("timings.txt", this.timingsText);
       zip.file("settings.yaml", this.settingsYaml);
