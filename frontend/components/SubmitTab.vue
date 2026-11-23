@@ -602,6 +602,15 @@
             @clear="settingsStore.clearTitleStyle()"
           />
         </settings-section>
+        <template v-if="advancedStore.isAdvanced">
+          <settings-section
+            title="Plugins"
+            id="plugins"
+            tooltip="Optional visual effects. Each installed plugin has its own card below."
+          >
+            <plugins-settings />
+          </settings-section>
+        </template>
       </div>
       <div class="column is-8 preview-column">
         <h3 class="title">Video Preview</h3>
@@ -802,6 +811,7 @@ import { projectFilesToEnhancedLrc, projectFilesToLrc } from "@/lib/lrcExport";
 import { applyVoiceStyle } from "@/lib/voiceStyle";
 import { restoredBacking } from "@/lib/gapMix";
 import { HIGHEST_HINT_FREQUENCY, LOWEST_HINT_FREQUENCY, hintFrequency } from "@/lib/notes";
+import PluginsSettings from "@/components/PluginsSettings.vue";
 
 // The rest of the bar is the zip, which carries the source song and both separated tracks.
 const RENDER_SHARE = 0.95;
@@ -836,6 +846,7 @@ export default defineComponent({
     ViewportTooltip,
     SettingsSection,
     StyleOverrideRow,
+    PluginsSettings,
   },
   setup() {
     const mediaStore = useMediaStore();

@@ -7,6 +7,7 @@ import "@/main.scss";
 import { useHistoryStore } from "@/stores/history";
 import { useTimingsStore } from "@/stores/timings";
 import { useLyricsLookupStore } from "@/stores/lyricsLookup";
+import { usePluginsStore } from "@/stores/plugins";
 import { applyThemePreference, loadThemePreference } from "@/lib/colorScheme";
 import { appName } from "@/constants";
 import { registerServiceWorker } from "@/lib/serviceWorker";
@@ -42,6 +43,7 @@ window.addEventListener("load", function () {
   useHistoryStore().setupPersistence();
 
   void useLyricsLookupStore().loadProvider();
+  void usePluginsStore().load();
 
   const root = app.mount("#app");
 
