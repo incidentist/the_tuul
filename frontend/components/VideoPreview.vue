@@ -5,8 +5,7 @@
         ref="subtitleDisplay"
         @click="togglePlayback"
         :subtitles="subtitles"
-        :audioDelay="audioDelay"
-        :videoOffset="videoOffset"
+        :timeMap="timeMap"
         :fonts="fonts"
         :backgroundColor="backgroundColor"
         :background="background"
@@ -30,7 +29,6 @@
 
 <script lang="ts">
 /* A component that displays WebVTT subtitles over a black screen, with an audio file provided as a prop */
-// TODO: Incorporate audio delay
 
 import { defineComponent, markRaw, PropType } from "vue";
 import type { BackgroundFit } from "@/lib/timing";
@@ -38,6 +36,7 @@ import bufferToWav from "audiobuffer-to-wav";
 import { restoredBacking } from "@/lib/gapMix";
 import type { Span } from "@/lib/gapRestore";
 import { addHintTone, HintTone } from "@/lib/hintTone";
+import { NO_DELAY, TimeMap } from "@/lib/scene";
 import SubtitleDisplay from "./SubtitleDisplay.vue";
 import SmoothAudioPlayer from "./SmoothAudioPlayer.vue";
 
@@ -76,9 +75,9 @@ export default defineComponent({
       type: String,
       required: true,
     },
-    audioDelay: {
-      type: Number,
-      default: 0.0,
+    timeMap: {
+      type: Object as PropType<TimeMap>,
+      default: () => NO_DELAY,
     },
     hintTone: {
       type: Object as PropType<HintTone | null>,
@@ -98,10 +97,6 @@ export default defineComponent({
     background: {
       type: Blob,
       required: false,
-    },
-    videoOffset: {
-      type: Number,
-      default: 0.0,
     },
   },
   data() {
@@ -162,21 +157,21 @@ export default defineComponent({
       }
     });
     this.view.visibilityObserver.observe(this.$el);
-    this.updateAudio(this.activeAudio, this.audioDelay);
+    this.updateAudio(this.activeAudio, this.timeMap.songDelay);
   },
   watch: {
     activeAudio(newAudio: Blob) {
-      this.scheduleAudioUpdate(newAudio, this.audioDelay);
+      this.scheduleAudioUpdate(newAudio, this.timeMap.songDelay);
     },
-    audioDelay(newDelay: number) {
+    "timeMap.songDelay"(newDelay: number) {
       this.scheduleAudioUpdate(this.activeAudio, newDelay);
     },
     restoredGapsKey() {
-      this.scheduleAudioUpdate(this.activeAudio, this.audioDelay);
+      this.scheduleAudioUpdate(this.activeAudio, this.timeMap.songDelay);
     },
     hintToneKey() {
       this.view.restartPending = this.hintTone !== null;
-      this.scheduleAudioUpdate(this.activeAudio, this.audioDelay);
+      this.scheduleAudioUpdate(this.activeAudio, this.timeMap.songDelay);
     },
   },
   methods: {

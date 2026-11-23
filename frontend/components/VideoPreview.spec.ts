@@ -9,7 +9,6 @@ describe("VideoPreview", () => {
     subtitles: string;
     fonts: Record<string, any>;
     backgroundColor: string;
-    audioDelay: number;
     background?: Blob;
     previewTrack?: string;
   }
@@ -24,7 +23,6 @@ describe("VideoPreview", () => {
         "[Script Info]\nScriptType: v4.00+\nPlayResX: 384\nPlayResY: 288\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,Hello World",
       fonts: {},
       backgroundColor: "#000000",
-      audioDelay: 0,
     };
   });
 

@@ -38,6 +38,7 @@ import { VoiceId, DEFAULT_VOICE_ID, parseAnnotatedLyrics } from "@/lib/voices";
 import { loadJsonFromStorage } from "@/lib/persistence";
 import { writeTimingsText } from "@/lib/timingsText";
 import { PendingSync, SyncResult, withSyncResult } from "@/lib/alignment";
+import type { TimeMap } from "@/lib/scene";
 import { GapPlan, planGaps } from "@/lib/gapRestore";
 
 const SEGMENTS_STORAGE_KEY = "timings._segments";
@@ -495,6 +496,13 @@ export const useTimingsStore = defineStore("timings", {
         console.error("Failed to compute the audio delay", e);
         return 0;
       }
+    },
+
+    timeMap(): TimeMap {
+      return {
+        songDelay: this.audioDelay,
+        backgroundOffset: useMediaStore().backgroundVideoOffset,
+      };
     },
 
     /**

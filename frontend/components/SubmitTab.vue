@@ -622,13 +622,12 @@
           :gap-fade="videoOptions.gapFade"
           :gap-level-balance="videoOptions.gapLevelBalance"
           :subtitles="allVoicesSubtitles()"
-          :audio-delay="audioDelay"
+          :time-map="timingsStore.timeMap"
           :hint-tone="hintTone"
           :fonts="fontMap"
           :background-color="videoOptions.color.background.toString()"
           :background="videoOptions.useBackground ? (background ?? undefined) : undefined"
           :background-fit="videoOptions.backgroundFit"
-          :video-offset="mediaStore.backgroundVideoOffset"
         />
         <b-message v-else type="is-info" :closable="false"
           >Upload a song to see the preview.</b-message
@@ -1021,9 +1020,6 @@ export default defineComponent({
     backgroundKind(): BackgroundKind | null {
       return this.background ? backgroundKind(this.background) : null;
     },
-    audioDelay(): number {
-      return this.timingsStore.audioDelay;
-    },
     hintNoteError(): string {
       const text = this.mediaStore.hintNote ?? "";
       return text.trim() && !hintFrequency(text)
@@ -1188,9 +1184,8 @@ export default defineComponent({
         const { video: videoFile, titleFrame } = await video.createVideo({
           ...audio,
           background: videoOptions.useBackground ? this.background : null,
-          backgroundVideoOffset: this.mediaStore.backgroundVideoOffset,
           subtitles: this.allVoicesSubtitles(),
-          audioDelay: this.audioDelay,
+          timeMap: this.timingsStore.timeMap,
           hintTone: this.hintTone,
           titleFrameTime: this.timingsStore.titleFrameTime,
           videoOptions,

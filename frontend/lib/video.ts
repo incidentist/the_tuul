@@ -3,6 +3,7 @@ import { FFmpeg } from "@ffmpeg/ffmpeg";
 import { fetchFile, toBlobURL } from "@ffmpeg/util";
 
 import { BackgroundFit, KaraokeOptions, RESOLUTIONS, RenderQuality } from "@/lib/timing";
+import { NO_DELAY, TimeMap } from "@/lib/scene";
 import { BackgroundKind, backgroundExtension, backgroundKind } from "@/lib/background";
 import { audioDuration } from "@/lib/trackLength";
 import { HintTone, hintToneWav } from "@/lib/hintTone";
@@ -462,8 +463,7 @@ export interface CreateVideoOptions {
   fontMap: Record<string, string>;
   // An image or a video.
   background?: Blob | null;
-  backgroundVideoOffset?: number;
-  audioDelay?: number;
+  timeMap?: TimeMap;
   // Mixed into the main audio track only.
   hintTone?: HintTone | null;
   // When the video shows the title and artist. A PNG of the frame there comes back with the video.
@@ -486,8 +486,7 @@ async function createVideo({
   metadata,
   fontMap,
   background = null,
-  backgroundVideoOffset = 0,
-  audioDelay = 0,
+  timeMap = NO_DELAY,
   hintTone = null,
   titleFrameTime = null,
   alternateTracks = null,
@@ -498,6 +497,7 @@ async function createVideo({
   const songFileName = "audio.mp4";
   const isMkv = videoOptions.outputFormat === "mkv";
   const backgroundColor = "0x" + videoOptions.color.background.toString().substring(1);
+  const { songDelay: audioDelay, backgroundOffset: backgroundVideoOffset } = timeMap;
   const audioDelayMs = audioDelay * 1000;
 
   // Create FFmpeg instance and load multithread core

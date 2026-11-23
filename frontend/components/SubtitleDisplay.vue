@@ -40,6 +40,7 @@ import { BackgroundKind, backgroundKind } from "@/lib/background";
 import { BUNDLED_FONTS } from "@/lib/fonts";
 import { BUNDLED_FAMILIES, DEFAULT_FONT, fontSource, fontsFor } from "@/lib/rendererFonts";
 import type { BackgroundFit } from "@/lib/timing";
+import { NO_DELAY, TimeMap } from "@/lib/scene";
 import { useFallbackFontsStore } from "@/stores/fallbackFonts";
 
 // Minimal valid ASS file, used when there are no subtitles yet (e.g. the
@@ -87,13 +88,9 @@ export default defineComponent({
       required: false,
     },
     // Needed to display video properly
-    audioDelay: {
-      type: Number,
-      default: 0.0,
-    },
-    videoOffset: {
-      type: Number,
-      default: 0.0,
+    timeMap: {
+      type: Object as PropType<TimeMap>,
+      default: () => NO_DELAY,
     },
   },
   data() {
@@ -168,7 +165,7 @@ export default defineComponent({
       this.render();
     },
     // A paused video would otherwise keep showing the frame from before the change.
-    videoOffset() {
+    "timeMap.backgroundOffset"() {
       this.syncVideo(this.currentTime);
     },
     fonts(newFonts, oldFonts) {
@@ -308,8 +305,7 @@ export default defineComponent({
       const video = this.$refs.video as HTMLVideoElement | undefined;
       if (video) {
         syncBackgroundVideo(video, playhead, {
-          audioDelay: this.audioDelay,
-          videoOffset: this.videoOffset,
+          timeMap: this.timeMap,
           isPlaying: this.isPlaying,
         });
       }
