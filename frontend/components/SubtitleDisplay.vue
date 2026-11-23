@@ -16,6 +16,8 @@
       muted
       loop
       playsinline
+      @loadeddata="onVideoFrame"
+      @seeked="onVideoFrame"
     />
     <!-- The renderer's canvas goes in here, created and removed outside Vue. -->
     <div
@@ -38,6 +40,9 @@ import JASSUB from "jassub";
 import { SUBTITLE_CANVAS } from "@/constants";
 import { syncBackgroundVideo } from "@/lib/backgroundVideo";
 import { BackgroundKind, backgroundKind } from "@/lib/background";
+import { Compositor } from "@/lib/compositor/compositor";
+import type { CompositorInput } from "@/lib/compositor/inputs";
+import type { MediaFrame } from "@/lib/compositor/protocol";
 import { BUNDLED_FONTS } from "@/lib/fonts";
 import { BUNDLED_FAMILIES, DEFAULT_FONT, fontSource, fontsFor } from "@/lib/rendererFonts";
 import type { BackgroundFit } from "@/lib/timing";
@@ -98,6 +103,19 @@ export default defineComponent({
       type: Object as PropType<LayoutOverlay | null>,
       default: null,
     },
+    // The compositor's input. While it is null, libass only draws the subtitles,
+    // over the background elements.
+    compositorInput: {
+      type: Object as PropType<CompositorInput | null>,
+      default: null,
+    },
+  },
+  emits: {
+    // The compositor can't continue, so the preview has to work without it.
+    // The plugins are those that caused the failure, if they are known.
+    compositorFailed: (_message: string, _plugins: string[]) => true,
+    // An effect failed in the compositor. The others are still drawn.
+    effectError: (_effect: string, _message: string) => true,
   },
   data() {
     return {
@@ -110,7 +128,7 @@ export default defineComponent({
         isDisplayed: true,
         pendingSubtitles: null as string | null,
         visibilityObserver: null as IntersectionObserver | null,
-        renderer: null as JASSUB | null,
+        renderer: null as JASSUB | Compositor | null,
         loadedFonts: new Map<string, LoadedFont>(),
         // The latest track asked for. An older one still waiting on its fonts is then dropped.
         track: "",
@@ -138,6 +156,12 @@ export default defineComponent({
     },
     effectiveSubtitles(): string {
       return this.subtitles || EMPTY_ASS;
+    },
+    usesCompositor(): boolean {
+      return this.compositorInput !== null;
+    },
+    compositorBackground(): [string, BackgroundFit, Blob | undefined] {
+      return [this.backgroundColor, this.backgroundFit, this.background];
     },
   },
   created() {
@@ -174,6 +198,18 @@ export default defineComponent({
     layoutOverlay() {
       this.$nextTick(() => this.drawOverlay());
     },
+    usesCompositor() {
+      this.destroyRenderer();
+      this.createRenderer(this.effectiveSubtitles);
+    },
+    compositorInput(input: CompositorInput | null) {
+      if (input) {
+        this.compositor()?.setInput(input);
+      }
+    },
+    compositorBackground() {
+      this.setCompositorBackground();
+    },
     // A paused video would otherwise keep showing the frame from before the change.
     "timeMap.backgroundOffset"() {
       this.syncVideo(this.currentTime);
@@ -209,9 +245,11 @@ export default defineComponent({
     /**
      * Give the renderer a font, recording it so that it is given once.
      */
-    addFont(renderer: JASSUB, family: string, url: string): Promise<unknown> {
-      const loaded = Promise.all([renderer.ready, fontSource(family, url)]).then(([, source]) =>
-        renderer.renderer.addFonts([source]),
+    addFont(renderer: JASSUB | Compositor, family: string, url: string): Promise<unknown> {
+      const loaded = Promise.all([renderer.ready, fontSource(family, url)]).then(
+        async ([, source]) => {
+          await renderer.renderer.addFonts([source]);
+        },
       );
       this.view.loadedFonts.set(family, { url, loaded });
       return loaded;
@@ -222,17 +260,34 @@ export default defineComponent({
       (this.$refs.canvasHost as HTMLElement).appendChild(canvas);
       const fonts = [...this.fontsFor(subtitles)];
       const ready = fonts.filter(([family, url]) => typeof fontSource(family, url) === "string");
-      const renderer = new JASSUB({
+      const content = {
         canvas,
         subContent: subtitles,
         fonts: ready.map(([, url]) => url),
         defaultFont: DEFAULT_FONT,
-        // Lazy lookups strip weight words from family names and don't redraw once a font arrives,
-        // so every font is given explicitly.
-        availableFonts: {},
-        queryFonts: false,
-      });
+      };
+      const renderer = this.compositorInput
+        ? new Compositor({
+            ...content,
+            videoFrame: () => this.videoFrame(),
+            onEffectError: (effect, message) => this.$emit("effectError", effect, message),
+            onFailed: (message, plugins) => {
+              console.error("The compositor failed", message);
+              this.$emit("compositorFailed", message, plugins);
+            },
+          })
+        : new JASSUB({
+            ...content,
+            // Lazy lookups strip weight words from family names and don't redraw once a font
+            // arrives, so every font is given explicitly.
+            availableFonts: {},
+            queryFonts: false,
+          });
       this.view.renderer = renderer;
+      if (this.compositorInput) {
+        this.compositor()?.setInput(this.compositorInput);
+        this.setCompositorBackground();
+      }
       this.view.loadedFonts = new Map(
         ready.map(([family, url]) => [family, { url, loaded: renderer.ready }]),
       );
@@ -306,6 +361,33 @@ export default defineComponent({
       }
       // The renderer doesn't redraw for a font that has arrived.
       this.render(true);
+    },
+    compositor(): Compositor | null {
+      return this.view.renderer instanceof Compositor ? this.view.renderer : null;
+    },
+    setCompositorBackground() {
+      const image = this.backgroundKind === "image" ? (this.background ?? null) : null;
+      this.compositor()?.setBackground(this.backgroundColor, this.backgroundFit, image);
+    },
+    /**
+     * Gets the background video's current frame, or null when there is none.
+     */
+    async videoFrame(): Promise<MediaFrame | null> {
+      const video = this.$refs.video as HTMLVideoElement | undefined;
+      // The video element stays in the page until Vue's next update.
+      if (
+        this.backgroundKind !== "video" ||
+        !video ||
+        video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA
+      ) {
+        return null;
+      }
+      return typeof VideoFrame === "undefined" ? createImageBitmap(video) : new VideoFrame(video);
+    },
+    onVideoFrame() {
+      if (this.compositor()) {
+        this.render();
+      }
     },
     drawOverlay() {
       const canvas = this.$refs.overlay as HTMLCanvasElement | undefined;

@@ -6,6 +6,11 @@
         @click="togglePlayback"
         :subtitles="subtitles"
         :layoutOverlay="layoutOverlay"
+        :compositorInput="compositorInput"
+        @compositor-failed="
+          (message: string, plugins: string[]) => $emit('compositorFailed', message, plugins)
+        "
+        @effect-error="(effect: string, message: string) => $emit('effectError', effect, message)"
         :timeMap="timeMap"
         :fonts="fonts"
         :backgroundColor="backgroundColor"
@@ -36,6 +41,7 @@ import type { BackgroundFit } from "@/lib/timing";
 import bufferToWav from "audiobuffer-to-wav";
 import { restoredBacking } from "@/lib/gapMix";
 import type { Span } from "@/lib/gapRestore";
+import type { CompositorInput } from "@/lib/compositor/inputs";
 import { addHintTone, HintTone } from "@/lib/hintTone";
 import type { LayoutOverlay } from "@/lib/effects/layoutOverlay";
 import { NO_DELAY, TimeMap } from "@/lib/scene";
@@ -104,7 +110,21 @@ export default defineComponent({
       type: Object as PropType<LayoutOverlay | null>,
       default: null,
     },
+    compositorInput: {
+      type: Object as PropType<CompositorInput | null>,
+      default: null,
+    },
   },
+  emits: [
+    "compositorFailed",
+    "effectError",
+    "timeupdate",
+    "playing",
+    "pause",
+    "seeking",
+    "seeked",
+    "waiting",
+  ],
   data() {
     return {
       audioDataUrl: "",
