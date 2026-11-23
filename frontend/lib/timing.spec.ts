@@ -391,6 +391,36 @@ describe("highlight modes", () => {
       "{\\k100}{\\k100}{\\alpha&H00&}•{\\k30\\1c&HFFFFFF&}Hel{\\k20}{\\k50}lo {\\k100}moon",
     );
   });
+
+  describe("with separate colors for each syllable", () => {
+    const own = syllables.map((syllable, i) => ({
+      ...syllable,
+      colors: { sung: `s${i}`, unsung: `u${i}`, outline: `o${i}`, shadow: `h${i}` },
+    }));
+    const tags = (i: number) => `\\1cs${i}\\2cu${i}\\3co${i}\\4ch${i}`;
+    const decorated = (mode: HighlightMode) => karaokeText(own, 8, "", highlight(mode));
+
+    test("sweeps each syllable in its colors", () => {
+      expect(decorated("sweep")).toBe(
+        `{\\k100}{\\kf100${tags(0)}}{\\alpha&H00&}•{\\kf30${tags(1)}}Hel{\\kf20}{\\kf50${tags(2)}}lo {\\kf100${tags(3)}}moon`,
+      );
+    });
+
+    test("lights every syllable of a word at the word's start", () => {
+      const lights = (i: number, ms: number) =>
+        `${tags(i)}\\1cu${i}\\2cu${i}\\t(${ms},${ms + 1},\\1cs${i}\\2cs${i})`;
+      expect(decorated("word-instant")).toBe(
+        `{\\k100}{\\k100${tags(0)}}{\\alpha&H00&}•{\\k30${lights(1, 2000)}}Hel{\\k20}{\\k50${lights(2, 2000)}}lo {\\k100${lights(3, 3000)}}moon`,
+      );
+    });
+
+    test("keeps every syllable unsung, except the count-in", () => {
+      const unsung = (i: number) => `${tags(i)}\\1cu${i}`;
+      expect(decorated("none")).toBe(
+        `{\\k100}{\\k100${tags(0)}}{\\alpha&H00&}•{\\k30${unsung(1)}}Hel{\\k20}{\\k50${unsung(2)}}lo {\\k100${unsung(3)}}moon`,
+      );
+    });
+  });
 });
 
 // test('LyricScreen does ass', () => {

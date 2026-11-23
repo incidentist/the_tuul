@@ -615,12 +615,25 @@ export interface Highlight {
   widths: (fragments: string[]) => number[];
 }
 
+// A syllable's colors, as values of a color tag.
+export interface SyllableColors {
+  sung: string;
+  unsung: string;
+  outline: string;
+  shadow: string;
+}
+
+function colorTags({ sung, unsung, outline, shadow }: SyllableColors): string {
+  return `\\1c${sung}\\2c${unsung}\\3c${outline}\\4c${shadow}`;
+}
+
 // A karaoke tag and the text it times. A pause between two segments has no text.
 interface KaraokeChunk {
   text: string;
   // In centiseconds.
   duration: number;
   countIn: boolean;
+  colors?: SyllableColors;
   // Set on a pause that a word's sweep crosses without stopping.
   dropped?: boolean;
 }
@@ -682,6 +695,8 @@ export interface KaraokeSyllable {
   start: Timestamp;
   end: Timestamp;
   countIn: boolean;
+  // Set when the syllable isn't drawn in its style's colors.
+  colors?: SyllableColors;
 }
 
 /**
@@ -714,7 +729,7 @@ export function karaokeText(
       chunks.push({ text: "", duration, countIn: false });
     }
     const duration = toCentiseconds(s.end) - toCentiseconds(s.start);
-    chunks.push({ text: s.text, duration, countIn: s.countIn });
+    chunks.push({ text: s.text, duration, countIn: s.countIn, colors: s.colors });
     previousEnd = s.end;
   }
   if (highlight && mode === "word-sweep") {
@@ -726,20 +741,27 @@ export function karaokeText(
   // libass doesn't sweep a syllable that starts with whitespace, so that goes in the lead-in.
   let line = `{\\k${singStartDelay}}` + leadInText;
   let clock = singStartDelay;
-  let lyricsStarted = false;
+  // Writes the tags that keep the colors or switch them. Later syllables reuse the last one set.
+  let colorSwitch: ((colors: Pick<SyllableColors, "sung" | "unsung">) => string) | null = null;
   chunks.forEach((chunk, i) => {
     if (chunk.dropped) return;
     let tags = `\\${tag}${chunk.duration}`;
     if (highlight && !chunk.countIn && chunk.text !== "") {
-      const { sung, unsung } = highlight;
+      const previous = colorSwitch;
       // With both colors the same, the karaoke tags time the syllables but change nothing.
-      if (mode === "none" && !lyricsStarted) {
-        tags += `\\1c${unsung}`;
+      if (mode === "none") {
+        colorSwitch ??= ({ unsung }) => `\\1c${unsung}`;
       } else if (mode === "word-instant" && wordStarts.has(i)) {
         const at = clock * 10;
-        tags += `\\1c${unsung}\\2c${unsung}\\t(${at},${at + 1},\\1c${sung}\\2c${sung})`;
+        colorSwitch = ({ sung, unsung }) =>
+          `\\1c${unsung}\\2c${unsung}\\t(${at},${at + 1},\\1c${sung}\\2c${sung})`;
       }
-      lyricsStarted = true;
+      if (colorSwitch && colorSwitch !== previous && !chunk.colors) {
+        tags += colorSwitch(highlight);
+      }
+    }
+    if (chunk.colors) {
+      tags += colorTags(chunk.colors) + (colorSwitch?.(chunk.colors) ?? "");
     }
     line += `{${tags}}${chunk.text}`;
     clock += chunk.duration;
@@ -1231,6 +1253,8 @@ export interface StyledScene {
   titleStyle: SceneStyle | null;
   // The ASS text of each scene syllable, including override tags and drawings.
   assTexts: string[];
+  // The colors of each scene syllable. Unset when every syllable is drawn in its style's colors.
+  colors?: SyllableColors[];
 }
 
 /**
@@ -1361,7 +1385,7 @@ function fadeTag({ fadeIn, fadeOut }: SceneLine): string {
  * Write the line's Dialogue events, one per row.
  */
 function lineEvents(
-  { scene, assTexts }: StyledScene,
+  { scene, assTexts, colors }: StyledScene,
   line: SceneLine,
   style: string,
   tags: string,
@@ -1382,6 +1406,7 @@ function lineEvents(
       start: scene.syllables[i].start,
       end: scene.syllables[i].end,
       countIn: scene.syllables[i].kind === "countIn",
+      ...(colors && { colors: colors[i] }),
     })),
   );
   // The whitespace between two rows starts the second, since a reader may trim the end of the
@@ -1402,7 +1427,8 @@ function lineEvents(
       fadeTag(line) +
       (sweep
         ? karaokeText(syllables, line.shownFrom, spaces[row], highlight)
-        : spaces[row] + syllables.map((s) => s.text).join(""));
+        : spaces[row] +
+          syllables.map((s) => (s.colors ? `{${colorTags(s.colors)}}` : "") + s.text).join(""));
     const event: Record<(typeof EVENT_FIELDS)[number], string | number> = {
       Layer: LYRICS_LAYER,
       Start: floatToTimecode(line.shownFrom),
