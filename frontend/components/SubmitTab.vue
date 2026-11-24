@@ -178,7 +178,7 @@
         ></b-field>
         <b-field v-if="advancedStore.isAdvanced" horizontal>
           <template #label>
-            <span id="highlight-label">Highlight</span>
+            <span id="highlight-label">Highlight </span>
             <viewport-tooltip
               wide
               label="How the lyrics change from the secondary color to the primary color as they are sung. A sweep fills each syllable from left to right over its length, and an instant change colors it all at its start. By word does the same for whole words. None keeps the lyrics in the secondary color."
@@ -679,7 +679,7 @@
           role="group"
           aria-labelledby="kbp-export-label"
         >
-          <span id="kbp-export-label">Karaoke Builder Studio</span>
+          <span id="kbp-export-label">Karaoke Builder Studio </span>
           <viewport-tooltip
             wide
             label="Karaoke Builder Studio project. Not included in the project download."
@@ -696,7 +696,7 @@
           role="group"
           aria-labelledby="lrc-export-label"
         >
-          <span id="lrc-export-label">Synced lyrics</span>
+          <span id="lrc-export-label">Synced lyrics </span>
           <viewport-tooltip
             wide
             label="Synced lyrics as an LRC file. Not included in the project download."
@@ -713,7 +713,7 @@
           role="group"
           aria-labelledby="enhanced-lrc-export-label"
         >
-          <span id="enhanced-lrc-export-label">Word-synced lyrics</span>
+          <span id="enhanced-lrc-export-label">Word-synced lyrics </span>
           <viewport-tooltip
             wide
             label="Synced lyrics with a time for each syllable, as an enhanced LRC file. Players that only read plain LRC may show the times as text. Not included in the project download."
