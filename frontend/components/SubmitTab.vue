@@ -680,7 +680,16 @@
         has-icon
         icon="circle-exclamation"
       >
-        There was a problem generating the video: {{ submitError }}
+        There was a problem generating the video{{ failedPluginNames }}: {{ submitError }}
+        <div v-if="pluginsToDisable.length > 0" class="buttons mt-3">
+          <b-button
+            v-for="{ id, name } in pluginsToDisable"
+            :key="id"
+            size="is-small"
+            @click="disablePlugin(id)"
+            >Disable {{ name }}</b-button
+          >
+        </div>
       </b-message>
       <b-message v-if="!canCreateVideo" type="is-info" :closable="false">
         {{ missingStepsMessage }}
@@ -848,6 +857,7 @@ import type { CompositorInput } from "@/lib/compositor/inputs";
 import {
   CANNOT_ENCODE_MESSAGE,
   CompositorScene,
+  EffectError,
   findSupportedCodec,
   VP9_FALLBACK_MESSAGE,
 } from "@/lib/compositor/videoExport";
@@ -869,7 +879,12 @@ import {
   withEffectEvents,
 } from "@/lib/effects/pipeline";
 import { AudioSources, EffectFeatures, loadFeatures } from "@/lib/effects/features";
-import { ActiveEffect, activeEffects } from "@/lib/effects/settings";
+import {
+  ActiveEffect,
+  activeEffects,
+  effectSetting,
+  withEffectSetting,
+} from "@/lib/effects/settings";
 import { EFFECTS } from "@/lib/effects/registry";
 import type { Effect } from "@/lib/effects";
 import { isInstalledPlugin } from "@/lib/effects/installed";
@@ -956,6 +971,8 @@ export default defineComponent({
       videoProgress: 0,
       creationStep: "",
       submitError: null as string | null,
+      // The plugins that caused the last video to fail.
+      failedPlugins: [] as { id: string; name: string }[],
       // Which track the preview plays: "full" (with vocals) or the source of a backing track.
       previewTrack: "full" as "full" | TrackSource,
       // Vue would proxy the controller, whose methods need the instance itself.
@@ -1232,6 +1249,16 @@ export default defineComponent({
     activeEffects(): ActiveEffect[] {
       return activeEffects(this.videoOptions.visualEffects);
     },
+    failedPluginNames(): string {
+      const names = this.failedPlugins.map(({ name }) => name);
+      return names.length > 0 ? ` with ${names.join(" and ")}` : "";
+    },
+    // The plugins that caused the last video to fail and are still enabled.
+    pluginsToDisable(): { id: string; name: string }[] {
+      return this.failedPlugins.filter(({ id }) =>
+        this.activeEffects.some(({ effect }) => effect.id === id),
+      );
+    },
     featureSources(): AudioSources {
       // `stem` is called later, so this makes the property depend on the pairs that it will read.
       void this.mediaStore.trackPairs;
@@ -1312,6 +1339,18 @@ export default defineComponent({
           this.effectErrors[id] = message;
         }
       });
+    },
+    disablePlugin(id: string) {
+      const { videoOptions } = this;
+      const effect = this.effects.find((effect) => effect.id === id);
+      if (effect) {
+        const stack = videoOptions.visualEffects;
+        const setting = { ...effectSetting(stack, effect), enabled: false };
+        videoOptions.visualEffects = withEffectSetting(stack, setting);
+      }
+      if (this.pluginsToDisable.length === 0) {
+        this.submitError = null;
+      }
     },
     scheduleProbe(document: LayoutProbeDocument) {
       void this.getProbedLayout(document);
@@ -1493,6 +1532,8 @@ export default defineComponent({
       this.creation.abort = abort;
       let elapsedTimeInterval: ReturnType<typeof setInterval> | undefined;
       this.isSubmitting = true;
+      this.submitError = null;
+      this.failedPlugins = [];
       try {
         this.videoProgress = 0;
         this.creationStep = "";
@@ -1553,6 +1594,11 @@ export default defineComponent({
         if (!abort.signal.aborted) {
           console.error(e);
           this.submitError = e instanceof Error ? e.message : String(e);
+          if (e instanceof EffectError) {
+            this.failedPlugins = this.effects
+              .filter(({ id }) => e.effectIds.includes(id))
+              .map(({ id, name }) => ({ id, name }));
+          }
         }
       } finally {
         if (this.creation.abort === abort) {
