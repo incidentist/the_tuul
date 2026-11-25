@@ -417,6 +417,46 @@ test.describe("Installed plugins", () => {
     expect(await downloadSubtitles(page)).not.toContain("test-discs");
   });
 
+  test("dragging a plugin in the list moves its card, and its place in the project", async ({
+    page,
+  }) => {
+    for (const name of ["Alpha", "Beta", "Gamma"]) {
+      await installPlugin(page, pluginCode(name.toLowerCase(), name, ""), name);
+    }
+    const list = page.getByRole("group", { name: "Plugins" }).getByRole("listitem");
+    const cards = page.getByRole("button", { name: /^(Alpha|Beta|Gamma)$/ });
+    const expectOrder = async (...names: string[]) => {
+      await expect(list).toHaveText(names.map((name) => `${name}, version 1.0.0`));
+      await expect(cards).toHaveText(names);
+    };
+    await expectOrder("Alpha", "Beta", "Gamma");
+
+    // Without `exact`, the name would also match "Remove Gamma".
+    const grip = page.getByRole("button", { name: "Move Gamma", exact: true });
+    await grip.hover();
+    await page.mouse.down();
+    const first = (await list.filter({ hasText: "Alpha" }).boundingBox())!;
+    await page.mouse.move(first.x + first.width / 2, first.y + 2, { steps: 5 });
+    await page.mouse.up();
+    await expectOrder("Gamma", "Alpha", "Beta");
+    expect(await downloadSubtitles(page)).toMatch(
+      /^Project Settings: .*id: gamma, .*id: alpha, .*id: beta, /m,
+    );
+
+    await grip.focus();
+    await page.keyboard.press("ArrowDown");
+    await expectOrder("Alpha", "Gamma", "Beta");
+    await expect(grip).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await expectOrder("Alpha", "Beta", "Gamma");
+
+    await page.reload();
+    await navigateToTab(page, TabId.Submit);
+    await openSettingsSection(page, "Plugins");
+    await expectOrder("Alpha", "Beta", "Gamma");
+  });
+
   test("a hostile plugin can't reach anything, and doesn't stop the others", async ({ page }) => {
     const requests: string[] = [];
     page.on("request", (request) => requests.push(request.url()));

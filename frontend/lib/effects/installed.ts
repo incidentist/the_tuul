@@ -14,7 +14,7 @@ export interface InstalledEffect extends Effect {
   source: string;
 }
 
-// The plugins by id, in installation order.
+// The plugins by id, in the order of this browser. A project can have them in another order.
 export const installedEffects = shallowReactive(new Map<string, InstalledEffect>());
 
 export function isInstalledPlugin(effect: Effect): effect is InstalledEffect {

@@ -606,7 +606,7 @@
           <settings-section
             title="Plugins"
             id="plugins"
-            tooltip="Optional visual effects. Each installed plugin has its own card below."
+            tooltip="Optional visual effects. Each installed plugin has its own card below. Drag the plugins to change the order in which they are applied."
           >
             <plugins-settings />
           </settings-section>

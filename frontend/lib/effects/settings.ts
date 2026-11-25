@@ -82,14 +82,35 @@ export function effectSetting(stack: readonly EffectSetting[], effect: Effect): 
 }
 
 /**
- * Replace the setting of the same effect in the stack, or add it at the end.
+ * Replace the setting of the same effect in the stack, or add it where `order` places it.
+ * An effect that isn't in `order` is added at the end.
  */
 export function withEffectSetting(
   stack: readonly EffectSetting[],
   setting: EffectSetting,
+  order: readonly string[] = [],
 ): EffectSetting[] {
-  const index = stack.findIndex((other) => other.id === setting.id);
-  return index < 0 ? [...stack, setting] : stack.map((other, i) => (i === index ? setting : other));
+  if (stack.some(({ id }) => id === setting.id)) {
+    return stack.map((other) => (other.id === setting.id ? setting : other));
+  }
+  const place = order.indexOf(setting.id);
+  const later = place < 0 ? [] : order.slice(place + 1);
+  const next = stack.findIndex(({ id }) => later.includes(id));
+  return next < 0 ? [...stack, setting] : [...stack.slice(0, next), setting, ...stack.slice(next)];
+}
+
+/**
+ * Sort the items whose ids are in `order`. The other items keep their places.
+ */
+export function sortInPlaces<T>(
+  items: readonly T[],
+  order: readonly string[],
+  idOf: (item: T) => string,
+): T[] {
+  const place = (item: T) => order.indexOf(idOf(item));
+  const isSorted = (item: T) => place(item) >= 0;
+  const sorted = items.filter(isSorted).sort((a, b) => place(a) - place(b));
+  return items.map((item) => (isSorted(item) ? sorted.shift()! : item));
 }
 
 /**

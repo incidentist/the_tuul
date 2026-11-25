@@ -97,6 +97,7 @@ import { Effect, OptionSchema, OptionValues, resolveOptions } from "@/lib/effect
 import { offeredStemKinds, TrackChoice } from "@/lib/effects/features";
 import { EffectSetting, effectSetting, withEffectSetting } from "@/lib/effects/settings";
 import { useMediaStore } from "@/stores/media";
+import { usePluginsStore } from "@/stores/plugins";
 import { useSettingsStore } from "@/stores/settings";
 import type { TrackKind } from "@/types";
 
@@ -124,7 +125,13 @@ export default defineComponent({
     error: { type: String, default: undefined },
   },
   setup() {
-    return { settingsStore: useSettingsStore(), mediaStore: useMediaStore(), Color, TRACK_HELP };
+    return {
+      settingsStore: useSettingsStore(),
+      mediaStore: useMediaStore(),
+      pluginsStore: usePluginsStore(),
+      Color,
+      TRACK_HELP,
+    };
   },
   computed: {
     labelId(): string {
@@ -170,10 +177,11 @@ export default defineComponent({
     },
     write(setting: EffectSetting) {
       const { videoOptions } = this.settingsStore;
-      videoOptions.visualEffects = withEffectSetting(videoOptions.visualEffects, {
-        ...setting,
-        version: this.effect.version,
-      });
+      videoOptions.visualEffects = withEffectSetting(
+        videoOptions.visualEffects,
+        { ...setting, version: this.effect.version },
+        this.pluginsStore.installed.map(({ id }) => id),
+      );
     },
     /**
      * Picks the track of a feature. "auto" removes the pick.

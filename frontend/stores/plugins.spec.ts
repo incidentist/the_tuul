@@ -30,6 +30,7 @@ const plugin = (change: { id?: string; version?: string } = {}): InstalledPlugin
 describe("the plugins store", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    localStorage.clear();
     saved.clear();
     installedEffects.clear();
   });
@@ -75,6 +76,47 @@ describe("the plugins store", () => {
     expect(store.installed.map(({ id }) => id)).toEqual(["glow"]);
     expect(saved.get(KEY)).toHaveLength(1);
     expect(videoOptions.visualEffects).toEqual(settings);
+  });
+
+  describe("the order of the plugins", () => {
+    const setting = (id: string) => ({ id, version: "1.0.0", enabled: true, options: {} });
+    const ids = (items: { id: string }[]) => items.map(({ id }) => id).join(" ");
+    const savedIds = () =>
+      ids((saved.get(KEY) as InstalledPlugin[]).map(({ manifest }) => manifest));
+
+    const installAll = async () => {
+      const store = usePluginsStore();
+      for (const id of ["ball", "bloom", "smoke"]) {
+        await store.install(plugin({ id }));
+      }
+      return store;
+    };
+
+    it("is the project's, and this browser's for the plugins that the project doesn't use", async () => {
+      const store = await installAll();
+      useSettingsStore().videoOptions.visualEffects = [setting("smoke"), setting("ball")];
+
+      expect(ids(store.installed)).toBe("smoke bloom ball");
+    });
+
+    it("changes for the project and this browser when a plugin is moved", async () => {
+      const store = await installAll();
+      const { videoOptions } = useSettingsStore();
+      videoOptions.visualEffects = ["ball", "gone", "smoke"].map(setting);
+      await store.move("smoke", 0);
+
+      expect(ids(store.installed)).toBe("smoke ball bloom");
+      expect(ids(videoOptions.visualEffects)).toBe("smoke gone ball");
+      expect(savedIds()).toBe("smoke ball bloom");
+    });
+
+    it("stays the same when a plugin is replaced", async () => {
+      const store = await installAll();
+      await store.install(plugin({ id: "ball", version: "2.0.0" }));
+
+      expect(ids(store.installed)).toBe("ball bloom smoke");
+      expect(savedIds()).toBe("ball bloom smoke");
+    });
   });
 
   it("keeps the plugins that another tab installed in the meantime", async () => {

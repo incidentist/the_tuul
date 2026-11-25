@@ -9,6 +9,7 @@ import {
   findEffect,
   missingPlugins,
   readEffectStack,
+  sortInPlaces,
   withEffectSetting,
 } from "./settings";
 
@@ -80,6 +81,27 @@ describe("the effect stack", () => {
       off,
     ]);
     expect(withEffectSetting([off], ball())).toEqual([off, ball()]);
+  });
+
+  it("adds a new entry where the order places it", () => {
+    const gone = glow({ id: "gone" });
+    const add = (order: string[]) =>
+      withEffectSetting([gone, glow()], ball(), order).map(({ id }) => id);
+
+    expect(add(["bouncing-ball", "glow"])).toEqual(["gone", "bouncing-ball", "glow"]);
+    expect(add(["glow", "bouncing-ball"])).toEqual(["gone", "glow", "bouncing-ball"]);
+    expect(add(["bouncing-ball", "other"])).toEqual(["gone", "glow", "bouncing-ball"]);
+    expect(add(["glow"])).toEqual(["gone", "glow", "bouncing-ball"]);
+  });
+
+  it("sorts the items that are in the order, and leaves the others where they are", () => {
+    const sort = (items: string, order: string) =>
+      sortInPlaces([...items], [...order], (item) => item).join("");
+
+    expect(sort("abc", "cab")).toBe("cab");
+    expect(sort("axbyc", "cba")).toBe("cxbya");
+    expect(sort("abc", "czx")).toBe("abc");
+    expect(sort("abc", "")).toBe("abc");
   });
 
   it("leaves the other effects on when one is turned on", () => {

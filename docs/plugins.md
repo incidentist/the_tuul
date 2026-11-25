@@ -107,6 +107,9 @@ Times are in seconds of the video. Lengths are in script units, on a canvas of 5
 `background`, `text` and `final` can also read `u_leaving`, which has the lines that are leaving (see
 _Replacing the fade-outs_).
 
+The shaders of a stage run in the order of the plugins in the _Plugins_ card, where they can be dragged. The
+text shaders have one exception (see _Replacing the fade-outs_).
+
 Every shader can use `u_time`, `u_songTime`, `u_resolution`, `u_canvas`, `feature_<name>(t, channel)`,
 `syllableBox(i)`, `syllableTimes(i)` and `syllablePlace(i)`.
 

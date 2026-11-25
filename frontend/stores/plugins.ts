@@ -8,6 +8,7 @@ import {
   toInstalledEffect,
 } from "@/lib/effects/installed";
 import { readManifest } from "@/lib/effects/pluginManifest";
+import { sortInPlaces } from "@/lib/effects/settings";
 import { useSettingsStore } from "./settings";
 
 const PLUGINS_KEY = "plugins.installed";
@@ -30,7 +31,12 @@ function readStoredPlugin(stored: unknown): InstalledPlugin | null {
 
 // The plugins installed in this browser. Projects don't include them.
 export const usePluginsStore = defineStore("plugins", () => {
-  const installed = computed<InstalledEffect[]>(() => [...installedEffects.values()]);
+  // In the order that the project applies them.
+  // Those that it doesn't use have their places in this browser's order.
+  const installed = computed<InstalledEffect[]>(() => {
+    const used = useSettingsStore().videoOptions.visualEffects.map(({ id }) => id);
+    return sortInPlaces([...installedEffects.values()], used, ({ id }) => id);
+  });
 
   async function load(): Promise<void> {
     try {
@@ -59,7 +65,11 @@ export const usePluginsStore = defineStore("plugins", () => {
    */
   async function install(plugin: InstalledPlugin): Promise<void> {
     const { id, version } = plugin.manifest;
-    await save((plugins) => [...plugins.filter(({ manifest }) => manifest.id !== id), plugin]);
+    await save((plugins) =>
+      plugins.some(({ manifest }) => manifest.id === id)
+        ? plugins.map((other) => (other.manifest.id === id ? plugin : other))
+        : [...plugins, plugin],
+    );
     installedEffects.set(id, toInstalledEffect(plugin));
     const { videoOptions } = useSettingsStore();
     if (videoOptions.visualEffects.some((setting) => setting.id === id)) {
@@ -77,5 +87,19 @@ export const usePluginsStore = defineStore("plugins", () => {
     installedEffects.delete(id);
   }
 
-  return { installed, load, install, remove };
+  /**
+   * Moves a plugin to another place in the list, for this project and in this browser.
+   */
+  async function move(id: string, place: number): Promise<void> {
+    const order = installed.value.map((effect) => effect.id).filter((other) => other !== id);
+    order.splice(place, 0, id);
+    const { videoOptions } = useSettingsStore();
+    videoOptions.visualEffects = sortInPlaces(videoOptions.visualEffects, order, ({ id }) => id);
+    const effects = order.map((other) => installedEffects.get(other)!);
+    installedEffects.clear();
+    effects.forEach((effect) => installedEffects.set(effect.id, effect));
+    await save((plugins) => sortInPlaces(plugins, order, ({ manifest }) => manifest.id));
+  }
+
+  return { installed, load, install, remove, move };
 });
