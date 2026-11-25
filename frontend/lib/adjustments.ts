@@ -498,10 +498,11 @@ export function addTitleScreen(
   const audioDelay = titleScreenDelay(introLength, duration);
   const adjustedLyricScreens =
     audioDelay === 0 ? trimStart(screens, duration) : adjustScreenTimestamps(screens, audioDelay);
+  // libass draws a non-breaking space at the end of a line, which would move the text off center.
   const titleScreen = new LyricsScreen(
     [
-      new LyricsLine([new LyricSegment(title, 0.0, duration / 2)]),
-      new LyricsLine([new LyricSegment(artist, duration / 2, duration)]),
+      new LyricsLine([new LyricSegment(title.trim(), 0.0, duration / 2)]),
+      new LyricsLine([new LyricSegment(artist.trim(), duration / 2, duration)]),
     ],
     audioDelay,
   );

@@ -96,6 +96,18 @@ function assEvents(screens: LyricsScreen[]): string {
   return styled.scene.lines.map((_, i) => lineAssEvents(styled, i)).join("");
 }
 
+test("addTitleScreen trims the title and artist, non-breaking spaces included", () => {
+  const screens = denormalizeTimestamps(
+    compileLyricTimings(fromEvents(testLyrics, shortIntroTestEvents)),
+    60.0,
+  );
+  const [titleScreen] = addTitleScreen(screens, "\u00a0Pale\u00a0Moon ", "The Placeholders\u00a0");
+  expect(titleScreen.segments.map(({ text }) => text)).toEqual([
+    "Pale\u00a0Moon",
+    "The Placeholders",
+  ]);
+});
+
 test("addTitleScreenToShortIntroSong", () => {
   const titleScreenAss = `Dialogue: 0,0:00:00.00,0:00:04.00,Default,Singer,0,0,118,,Tüülin' Around
 Dialogue: 0,0:00:00.00,0:00:04.00,Default,Singer,0,0,148,,The Tüüls
