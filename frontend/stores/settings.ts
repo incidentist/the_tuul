@@ -717,6 +717,14 @@ export const useSettingsStore = defineStore("settings", () => {
     voiceStyles.value = {};
   }
 
+  /**
+   * Turns every visual effect off and puts its options back to their defaults.
+   * The plugins stay installed.
+   */
+  function resetVisualEffects(): void {
+    videoOptions.visualEffects = defaultSettings().visualEffects;
+  }
+
   // Merge a partial set of options over the current ones, e.g. from a loaded settings.yaml.
   // The nested font and color groups merge field by field, so a file that only mentions one color
   // leaves the others untouched.
@@ -855,6 +863,7 @@ export const useSettingsStore = defineStore("settings", () => {
     glyphCoverage,
     fonts,
     resetStyling,
+    resetVisualEffects,
     setTimingKey,
     resetTimingKeys,
     getVoiceStyle,

@@ -457,6 +457,42 @@ test.describe("Installed plugins", () => {
     await expectOrder("Alpha", "Beta", "Gamma");
   });
 
+  test("Start Over keeps the plugins, and resets their settings as asked", async ({ page }) => {
+    const startOver = page.getByRole("navigation").getByRole("button", { name: "Start Over" });
+    const dialog = page.getByRole("dialog");
+    const confirm = dialog.getByRole("button", { name: "Start over" });
+    const resets = dialog.getByRole("checkbox", { name: "Also reset the plugin settings" });
+    await startOver.click();
+    await expect(confirm).toBeVisible();
+    await expect(resets).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+
+    const code = await fs.readFile(getFixturePath("plugin.js"), "utf8");
+    const card = await installPlugin(page, code, "Test Discs");
+    const enabled = card.getByRole("checkbox", { name: "Test Discs" });
+    const size = card.getByRole("spinbutton", { name: "Disc Size" });
+    const defaultSize = await size.inputValue();
+    await size.fill("60");
+
+    await startOver.click();
+    await expect(resets).not.toBeChecked();
+    await confirm.click();
+    await expect(page).toHaveURL(/#song$/);
+    await navigateToTab(page, TabId.Submit);
+    await expect(enabled).toBeChecked();
+    await expect(size).toHaveValue("60");
+
+    await startOver.click();
+    await dialog.getByText("Also reset the plugin settings").click();
+    await confirm.click();
+    await expect(page).toHaveURL(/#song$/);
+    await navigateToTab(page, TabId.Submit);
+    await expect(enabled).not.toBeChecked();
+    await enabled.check({ force: true });
+    await expect(size).toHaveValue(defaultSize);
+  });
+
   test("a hostile plugin can't reach anything, and doesn't stop the others", async ({ page }) => {
     const requests: string[] = [];
     page.on("request", (request) => requests.push(request.url()));

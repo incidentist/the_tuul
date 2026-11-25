@@ -151,9 +151,12 @@
         This will discard the current song, tracks, lyrics and timings. Uploaded font files and
         settings will be kept. Save anything you want to keep first.
       </p>
-      <b-checkbox v-model="resetsStylingOnStartOver" class="mt-4">
-        Also reset the fonts and colors
-      </b-checkbox>
+      <div class="mt-4">
+        <b-checkbox v-model="resetsStylingOnStartOver">Also reset the fonts and colors</b-checkbox>
+      </div>
+      <div v-if="hasPlugins" class="mt-2">
+        <b-checkbox v-model="resetsPluginsOnStartOver">Also reset the plugin settings</b-checkbox>
+      </div>
       <source-file-download-links
         class="mt-4"
         label="Current files: "
@@ -188,6 +191,7 @@ import { useLyricsStore } from "@/stores/lyrics";
 import { useLyricsLookupStore } from "@/stores/lyricsLookup";
 import { useTimingsStore } from "@/stores/timings";
 import { useSettingsStore } from "@/stores/settings";
+import { usePluginsStore } from "@/stores/plugins";
 import { useHelpStore } from "@/stores/help";
 import { useAdvancedStore } from "@/stores/advanced";
 import { useLegacyTimingStore } from "@/stores/legacyTiming";
@@ -266,6 +270,7 @@ export default defineComponent({
       lyricsLookupStore: useLyricsLookupStore(),
       timingsStore: useTimingsStore(),
       settingsStore: useSettingsStore(),
+      pluginsStore: usePluginsStore(),
       helpStore: useHelpStore(),
       advancedStore: useAdvancedStore(),
       legacyTimingStore: useLegacyTimingStore(),
@@ -286,6 +291,8 @@ export default defineComponent({
       isConfirmingStartOver: false,
       // Whether Start Over also puts the Fonts and Colors card, title and voice styles back.
       resetsStylingOnStartOver: false,
+      // Whether Start Over also turns the plugins off and puts their options back.
+      resetsPluginsOnStartOver: false,
       isShowingKeyBindings: false,
       isDrawerOpen: false,
     };
@@ -294,6 +301,9 @@ export default defineComponent({
   computed: {
     hasTabSettings(): boolean {
       return SETTINGS_TABS.includes(this.activeTab);
+    },
+    hasPlugins(): boolean {
+      return this.pluginsStore.installed.length > 0;
     },
     themeButton(): { icon: string; label: string } {
       return THEME_BUTTONS[this.themeStore.preference];
@@ -526,6 +536,9 @@ export default defineComponent({
       await this.mediaStore.clearSession();
       if (this.resetsStylingOnStartOver) {
         this.settingsStore.resetStyling();
+      }
+      if (this.hasPlugins && this.resetsPluginsOnStartOver) {
+        this.settingsStore.resetVisualEffects();
       }
       this.setActiveTab("song");
     },
