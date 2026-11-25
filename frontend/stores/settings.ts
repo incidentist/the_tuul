@@ -65,6 +65,8 @@ import {
   DEFAULT_GAP_MIN_LENGTH,
   DEFAULT_GAP_FADE,
   DEFAULT_GAP_LEVEL_BALANCE,
+  DEFAULT_LOUDNESS_TARGET,
+  DEFAULT_MAX_LIMITING,
   TITLE_SCREEN_DURATION,
 } from "@/constants";
 
@@ -206,6 +208,13 @@ export type VideoSettings = {
   // the original by the whole gain, to 1, which raises the backing track by it.
   gapLevelBalance: number;
   restorePausesInLines: boolean;
+  // When this is on, a quiet track is raised towards the target loudness.
+  // A louder one is left as it is.
+  raiseLoudness: boolean;
+  // In LUFS.
+  loudnessTarget: number;
+  // How far the limiter may turn a peak down to make room for the gain, in dB.
+  maxLimiting: number;
   useBackground: boolean;
   backgroundFit: BackgroundFit;
   outputFormat: OutputFormat;
@@ -270,6 +279,9 @@ const DEFAULT_SETTINGS: VideoSettings = {
   gapFade: DEFAULT_GAP_FADE,
   gapLevelBalance: DEFAULT_GAP_LEVEL_BALANCE,
   restorePausesInLines: false,
+  raiseLoudness: false,
+  loudnessTarget: DEFAULT_LOUDNESS_TARGET,
+  maxLimiting: DEFAULT_MAX_LIMITING,
   useBackground: false,
   backgroundFit: "fill",
   outputFormat: "mp4",

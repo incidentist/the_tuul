@@ -296,6 +296,85 @@
               </viewport-tooltip> </template
             ><b-switch v-model="videoOptions.restoreGaps"></b-switch
           ></b-field>
+          <b-field horizontal :message="loudnessMessage">
+            <template #label>
+              <span id="raise-loudness-label">Raise Loudness </span>
+              <viewport-tooltip
+                wide
+                label="Turn a quiet song up, and limit the peaks that would clip. A song that is loud enough is left as it is."
+              >
+                <b-icon size="is-small" icon="circle-question"></b-icon>
+              </viewport-tooltip>
+            </template>
+            <b-switch
+              v-model="videoOptions.raiseLoudness"
+              ariaLabelledby="raise-loudness-label"
+            ></b-switch>
+          </b-field>
+          <template v-if="advancedStore.isAdvanced && videoOptions.raiseLoudness">
+            <b-field horizontal>
+              <template #label>
+                <span id="compensate-gain-label">Compensate Gain </span>
+                <viewport-tooltip
+                  wide
+                  label="Turn the song down by the gain of Raise Loudness, to listen for possible distortion from its limiter. The gain and limiting of Restore Gaps stay. Preview only."
+                >
+                  <b-icon size="is-small" icon="circle-question"></b-icon>
+                </viewport-tooltip>
+              </template>
+              <b-switch v-model="compensateGain" ariaLabelledby="compensate-gain-label"></b-switch>
+            </b-field>
+            <b-field horizontal>
+              <template #label>
+                Target Loudness
+                <viewport-tooltip
+                  wide
+                  label="The loudness to raise the song to, in LUFS. Closer to 0 is louder."
+                >
+                  <b-icon size="is-small" icon="circle-question"></b-icon>
+                </viewport-tooltip>
+              </template>
+              <b-numberinput
+                expanded
+                aria-label="Target loudness"
+                :model-value="videoOptions.loudnessTarget"
+                :min="loudnessTargetRange.min"
+                :max="loudnessTargetRange.max"
+                :step="0.5"
+                :min-step="0.1"
+                @update:model-value="
+                  (v: number | null | undefined) =>
+                    (videoOptions.loudnessTarget = Number(v ?? videoOptions.loudnessTarget))
+                "
+                controls-position="compact"
+              ></b-numberinput>
+            </b-field>
+            <b-field horizontal>
+              <template #label>
+                Max Limiting
+                <viewport-tooltip
+                  wide
+                  label="How far the limiter may turn the highest peaks down to make room for the gain, in dB. More makes the song louder, but may distort it. 0 means no limiting. This comes on top of the limiting of Restore Gaps."
+                >
+                  <b-icon size="is-small" icon="circle-question"></b-icon>
+                </viewport-tooltip>
+              </template>
+              <b-numberinput
+                expanded
+                aria-label="Max limiting"
+                :model-value="videoOptions.maxLimiting"
+                :min="maxLimitingRange.min"
+                :max="maxLimitingRange.max"
+                :step="0.5"
+                :min-step="0.1"
+                @update:model-value="
+                  (v: number | null | undefined) =>
+                    (videoOptions.maxLimiting = Number(v ?? videoOptions.maxLimiting))
+                "
+                controls-position="compact"
+              ></b-numberinput>
+            </b-field>
+          </template>
           <b-field horizontal>
             <template #label>
               Video Format
@@ -716,6 +795,9 @@
           :gaps="timingsStore.restoredGaps"
           :gap-fade="videoOptions.gapFade"
           :gap-level-balance="videoOptions.gapLevelBalance"
+          :loudness="loudnessSettings"
+          :compensate-gain="advancedStore.isAdvanced && compensateGain"
+          @loudness-report="(report: LoudnessReport | null) => (loudnessReport = report)"
           :subtitles="previewSubtitles"
           :layout-overlay="previewOverlay"
           :compositor-input="previewCompositorInput"
@@ -913,6 +995,9 @@ import { projectFilesToKbp } from "@/lib/kbpConvert";
 import { projectFilesToEnhancedLrc, projectFilesToLrc } from "@/lib/lrcExport";
 import { applyVoiceStyle } from "@/lib/voiceStyle";
 import { restoredBacking } from "@/lib/gapMix";
+import type { LoudnessReport, LoudnessSettings } from "@/lib/loudness";
+import { amplifiedTrack, raisedTrack } from "@/lib/raisedTrack";
+import { LOUDNESS_TARGET_RANGE, MAX_LIMITING_RANGE } from "@/constants";
 import { HIGHEST_HINT_FREQUENCY, LOWEST_HINT_FREQUENCY, hintFrequency } from "@/lib/notes";
 import { debounce } from "lodash-es";
 import { PictureFormat, pictureFormat } from "@/lib/compositor/exportFrames";
@@ -1041,6 +1126,12 @@ export default defineComponent({
       failedPlugins: [] as { id: string; name: string }[],
       // Which track the preview plays: "full" (with vocals) or the source of a backing track.
       previewTrack: "full" as "full" | TrackSource,
+      loudnessTargetRange: LOUDNESS_TARGET_RANGE,
+      maxLimitingRange: MAX_LIMITING_RANGE,
+      // Whether the preview plays the raised track at its original level. The video never does.
+      compensateGain: false,
+      // What raising the loudness does to the track in the preview.
+      loudnessReport: null as LoudnessReport | null,
       // Vue would proxy the controller, whose methods need the instance itself.
       creation: markRaw({ abort: null as AbortController | null }),
       // Whether the settings column has content past its top and bottom edges. See the fade in the styles.
@@ -1261,6 +1352,26 @@ export default defineComponent({
         !this.timingsStore.gapPlan.complete
         ? "The gaps are restored once every syllable is timed."
         : "";
+    },
+    loudnessSettings(): LoudnessSettings | null {
+      const { raiseLoudness, loudnessTarget, maxLimiting } = this.videoOptions;
+      return raiseLoudness ? { target: loudnessTarget, maxLimiting } : null;
+    },
+    loudnessMessage(): string {
+      const report = this.loudnessReport;
+      if (!this.loudnessSettings || !report || !Number.isFinite(report.before)) {
+        return "";
+      }
+      const before = report.before.toFixed(1);
+      if (report.gain === 0) {
+        return report.heldBack
+          ? `Preview: ${before} LUFS. Its peaks leave no room to raise it without more limiting.`
+          : `Preview: ${before} LUFS, loud enough as it is.`;
+      }
+      const limiting =
+        report.limiting > 0 ? `, peaks limited by up to ${report.limiting.toFixed(1)} dB` : "";
+      const heldBack = report.heldBack ? " More limiting would raise it further." : "";
+      return `Preview: ${before} to ${report.after.toFixed(1)} LUFS, gain +${report.gain.toFixed(1)} dB${limiting}.${heldBack}`;
     },
     songDuration() {
       return this.mediaStore.songDuration;
@@ -1601,6 +1712,32 @@ export default defineComponent({
         },
       };
     },
+    /**
+     * Raise the video's tracks to the loudness it plays them at.
+     * The vocals get the main track's gain, so that they keep their level against it.
+     */
+    async raisedAudio(
+      audio: VideoAudio,
+      settings: LoudnessSettings,
+      outputFormat: OutputFormat,
+    ): Promise<VideoAudio> {
+      const { audio: backing, report } = await raisedTrack(audio.backing, settings);
+      const raised = { ...audio, backing };
+      if (outputFormat !== "mkv") {
+        return raised;
+      }
+      const tracks = { ...audio.alternateTracks };
+      if (tracks.backing?.size) {
+        tracks.backing = (await raisedTrack(tracks.backing, settings)).audio;
+      }
+      if (tracks.original?.size) {
+        tracks.original = (await raisedTrack(tracks.original, settings)).audio;
+      }
+      if (tracks.vocals?.size) {
+        tracks.vocals = await amplifiedTrack(tracks.vocals, report.gain);
+      }
+      return { ...raised, alternateTracks: tracks };
+    },
     async createVideo() {
       const songFile = this.songFile;
       if (!songFile) {
@@ -1645,6 +1782,13 @@ export default defineComponent({
         }
         this.creationPhase = CreationPhase.CreatingVideo;
         this.waitingForSeparation = false;
+        if (this.loudnessSettings) {
+          this.creationStep = "raising the loudness";
+          audio = await abortable(
+            this.raisedAudio(audio, this.loudnessSettings, videoOptions.outputFormat),
+            abort.signal,
+          );
+        }
         const { subtitles, compositor } = await abortable(this.prepareVideoInputs(), abort.signal);
         const { video: videoFile, titleFrame } = await video.createVideo({
           ...audio,

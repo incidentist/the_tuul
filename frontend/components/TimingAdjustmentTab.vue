@@ -194,8 +194,8 @@
           <p>
             The video plays the original song where nobody sings, so only the sung parts lose what
             the separation removed. Each line gets a frame for the time the backing track plays
-            around it. The shaded stretches between frames play the original, and playback here
-            plays the mix as the video will.
+            around it. The shaded stretches between frames play the original. Playback here plays
+            the mix as the video will, except that the Submit tab's Raise Loudness is not applied.
           </p>
           <p>
             The settings below set how far the frames reach before and after each line, the shortest
@@ -505,7 +505,7 @@
                   Compensate gain
                   <viewport-tooltip
                     wide
-                    label="Compensate gain to listen for possible distortion when the limiter is on. Preview only."
+                    label="Turn the mix down by the backing track's gain, to listen for possible distortion from the limiter. Raise Loudness, in the Submit tab, adds a limiter that isn't heard here. Preview only."
                   >
                     <b-icon size="is-small" icon="circle-question"></b-icon>
                   </viewport-tooltip>

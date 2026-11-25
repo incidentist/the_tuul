@@ -242,6 +242,21 @@ describe("parseSettingsYaml", () => {
     ]);
   });
 
+  test("reads the loudness settings, and skips those out of range", () => {
+    expect(
+      parseSettingsYaml(
+        "videoOptions:\n  raiseLoudness: true\n  loudnessTarget: -12\n  maxLimiting: 0\n",
+      ).videoOptions,
+    ).toEqual({ raiseLoudness: true, loudnessTarget: -12, maxLimiting: 0 });
+
+    const parsed = parseSettingsYaml("videoOptions:\n  loudnessTarget: 14\n  maxLimiting: -1\n");
+    expect(parsed.videoOptions).toEqual({});
+    expect(parsed.warnings).toEqual([
+      "videoOptions.loudnessTarget: expected a number from -30 to -6, ignoring 14",
+      "videoOptions.maxLimiting: expected a number from 0 to 20, ignoring -1",
+    ]);
+  });
+
   test("accepts named vertical alignments for hand-written files", () => {
     expect(
       parseSettingsYaml("videoOptions:\n  verticalAlignment: bottom\n").videoOptions

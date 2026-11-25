@@ -7,7 +7,7 @@
 
 import yaml from "js-yaml";
 import Color from "buefy/src/utils/color";
-import { GAP_MAX_LEAD } from "@/constants";
+import { GAP_MAX_LEAD, LOUDNESS_TARGET_RANGE, MAX_LIMITING_RANGE } from "@/constants";
 import {
   CountInMode,
   COUNT_IN_MODES,
@@ -129,6 +129,9 @@ const VIDEO_OPTIONS_OUTSIDE_SUBTITLES = [
   "gapFade",
   "gapLevelBalance",
   "restorePausesInLines",
+  "raiseLoudness",
+  "loudnessTarget",
+  "maxLimiting",
   "useBackground",
   "backgroundFit",
   "outputFormat",
@@ -239,6 +242,7 @@ const BOOLEAN_OPTIONS = [
   "useStoredDisplayPeriods",
   "restoreGaps",
   "restorePausesInLines",
+  "raiseLoudness",
   "useBackground",
 ] as const;
 
@@ -277,6 +281,8 @@ const KNOWN_VIDEO_OPTIONS = [
   "titleSeparatorThickness",
   "gapPreRoll",
   "gapLevelBalance",
+  "loudnessTarget",
+  "maxLimiting",
   "outlineWidth",
   "countInMode",
   LEGACY_COUNT_IN_KEY,
@@ -684,6 +690,23 @@ function parseVideoOptions(raw: unknown, warnings: string[]): Partial<VideoSetti
     1,
   );
   if (balance !== undefined) options.gapLevelBalance = balance;
+
+  const loudnessTarget = readNumberBetween(
+    raw.loudnessTarget,
+    "videoOptions.loudnessTarget",
+    warnings,
+    LOUDNESS_TARGET_RANGE.min,
+    LOUDNESS_TARGET_RANGE.max,
+  );
+  if (loudnessTarget !== undefined) options.loudnessTarget = loudnessTarget;
+  const maxLimiting = readNumberBetween(
+    raw.maxLimiting,
+    "videoOptions.maxLimiting",
+    warnings,
+    MAX_LIMITING_RANGE.min,
+    MAX_LIMITING_RANGE.max,
+  );
+  if (maxLimiting !== undefined) options.maxLimiting = maxLimiting;
 
   const countInMode = readCountInMode(raw.countInMode, "videoOptions.countInMode", warnings);
   if (countInMode !== undefined) options.countInMode = countInMode;
