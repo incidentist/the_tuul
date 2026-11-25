@@ -6,9 +6,9 @@ import type { SceneLine } from "@/lib/scene";
 import type { FontLibrary } from "@/lib/textWidth";
 import {
   DEFAULT_HIGHLIGHT_MODE,
+  lineStyle,
   LYRICS_LAYER,
   renderAssDocument,
-  screenStyle,
   stillAssEvents,
   StyledScene,
   SyllableColors,
@@ -56,9 +56,9 @@ function idColors(syllable: number, leaving = false): SyllableColors {
  */
 function leavingEvents(styled: StyledScene, fonts: FontLibrary, exitTime: number): string {
   const { scene } = styled;
-  const colors = scene.syllables.map(({ kind, start, line, screen }, i): SyllableColors => {
+  const colors = scene.syllables.map(({ kind, start, line }, i): SyllableColors => {
     const ids = idColors(i, true);
-    const mode = screenStyle(styled, screen).options.highlightMode ?? DEFAULT_HIGHLIGHT_MODE;
+    const mode = lineStyle(styled, line).options.highlightMode ?? DEFAULT_HIGHLIGHT_MODE;
     const isUnsung = kind === "sung" && (mode === "none" || start >= exitStart(scene.lines[line]));
     return isUnsung ? { ...ids, sung: ids.unsung } : ids;
   });
@@ -93,8 +93,8 @@ export function spriteDocument(
       : renderAssDocument({ ...styled, colors }, fonts);
   return {
     ass,
-    colors: syllables.flatMap(({ screen }) => {
-      const { displayParams } = screenStyle(styled, screen);
+    colors: syllables.flatMap(({ line }) => {
+      const { displayParams } = lineStyle(styled, line);
       return SPRITE_PARTS.map((name) =>
         parseStyleColor(displayParams[STYLE_FIELDS[name]] as string),
       );

@@ -103,6 +103,8 @@ export interface KaraokeOptions {
   showTitle?: boolean;
   // The fields left out take the lyrics' own.
   titleStyle?: VoiceStyleOverride;
+  // The fields left out take the title's own.
+  artistStyle?: VoiceStyleOverride;
   countInMode: CountInMode;
   // Dynamic count-ins draw blocks when this is blank.
   countInText: string;
@@ -163,6 +165,7 @@ export const DEFAULT_KARAOKE_OPTIONS: KaraokeOptions = {
   titleScreenDuration: TITLE_SCREEN_DURATION,
   showTitle: true,
   titleStyle: {},
+  artistStyle: {},
   countInMode: DEFAULT_COUNT_IN_MODE,
   countInText: DEFAULT_COUNT_IN_TEXT,
   dynamicCountIns: DEFAULT_DYNAMIC_COUNT_INS,
@@ -831,6 +834,14 @@ export class LyricsScreen {
     return this.slotCount ?? this.lines.length;
   }
 
+  /**
+   * The middle of the part of the canvas that the screen is centered in.
+   */
+  private get middle(): number {
+    const { top, height } = this.verticalZone ?? { top: 0, height: SUBTITLE_CANVAS.height };
+    return top + height / 2;
+  }
+
   slotOf(lineInScreen: number): number {
     return this.lines[lineInScreen].slot ?? lineInScreen;
   }
@@ -897,16 +908,14 @@ export class LyricsScreen {
     // When confined to a lane (overlapping another voice), center the lines within the
     // lane regardless of the global alignment, so each voice stays a contiguous block.
     if (this.verticalZone) {
-      const laneMiddle = this.verticalZone.top + this.verticalZone.height / 2;
-      firstLineTopMargin = laneMiddle - blockHeight / 2;
+      firstLineTopMargin = this.middle - blockHeight / 2;
     } else {
       switch (alignment) {
         case VerticalAlignment.Top:
           firstLineTopMargin = fontSize * spacing.topMargin;
           break;
         case VerticalAlignment.Middle:
-          const screenMiddle = SUBTITLE_CANVAS.height / 2;
-          firstLineTopMargin = screenMiddle - blockHeight / 2;
+          firstLineTopMargin = this.middle - blockHeight / 2;
           break;
         case VerticalAlignment.Bottom:
           firstLineTopMargin = SUBTITLE_CANVAS.height - (slotCount + 1) * lineHeight;
@@ -914,6 +923,24 @@ export class LyricsScreen {
       }
     }
     return Math.round(firstLineTopMargin + slot * lineHeight);
+  }
+
+  /**
+   * Get the Y coordinates of the rows of each line of the title screen, which is always centered.
+   * `fontSizes` holds the font size of each line.
+   */
+  getTitleRowTops(fontSizes: number[], { lineSpacing }: LineSpacing): number[][] {
+    let nextLine = 0;
+    const offsets = this.lines.map(({ rowCount }, i) => {
+      const lineTop = nextLine;
+      const rowHeight = fontSizes[i] * lineSpacing;
+      nextLine += rowCount * rowHeight;
+      return range(rowCount).map((row) => lineTop + row * rowHeight);
+    });
+    const lastRow = offsets.flat().at(-1) ?? 0;
+    const blockHeight = lastRow + (fontSizes.at(-1) ?? 0) * GLYPH_BLOCK_RATIO;
+    const top = this.middle - blockHeight / 2;
+    return offsets.map((rows) => rows.map((offset) => Math.round(top + offset)));
   }
 
   adjustTimestamps(adjustment: number): LyricsScreen {
@@ -1213,16 +1240,24 @@ function buildDisplayParams(formatParams: Object, styleName: string): Record<str
   return displayParams;
 }
 
-const TITLE_STYLE_NAME = "Title";
+// The ASS styles of the title screen's lines.
+const TITLE_STYLE_NAMES = ["Title", "Artist"];
 
 /**
- * The options the title is drawn with, or null when they would draw it like the lyrics.
+ * Get the options that each line of the title screen is drawn with: the title's, then the artist's.
  */
-function ownTitleOptions(options: KaraokeOptions): KaraokeOptions | null {
+function titleScreenOptions(options: KaraokeOptions): KaraokeOptions[] {
   const title = applyVoiceStyle(options, options.titleStyle);
-  const looks = (o: KaraokeOptions) =>
-    JSON.stringify([buildDisplayParams(optionsToFormatParams(o), ""), shadowTags(o)]);
-  return looks(title) === looks(options) ? null : title;
+  return [title, applyVoiceStyle(title, options.artistStyle)];
+}
+
+/**
+ * Check whether two sets of options draw text in the same style.
+ */
+function sameLook(a: KaraokeOptions, b: KaraokeOptions): boolean {
+  const look = (options: KaraokeOptions) =>
+    JSON.stringify([buildDisplayParams(optionsToFormatParams(options), ""), shadowTags(options)]);
+  return look(a) === look(b);
 }
 
 // The [Script Info] field holding the settings the subtitles can't show, as one line of YAML.
@@ -1237,7 +1272,7 @@ export interface VoiceTrackRender {
   options: KaraokeOptions;
 }
 
-// The style of a voice's screens.
+// An ASS style, with the options it draws.
 export interface SceneStyle {
   styleName: string;
   displayParams: Record<string, unknown>;
@@ -1247,10 +1282,10 @@ export interface SceneStyle {
 // A scene and the styles to draw it with.
 export interface StyledScene {
   scene: Scene;
-  // Indexed like the scene's voices.
+  // The styles of the scene's voices, then the title screen's own.
   styles: SceneStyle[];
-  // Null when the title screen uses the first voice's style.
-  titleStyle: SceneStyle | null;
+  // The index of each scene line's style.
+  lineStyles: number[];
   // The ASS text of each scene syllable, including override tags and drawings.
   assTexts: string[];
   // The colors of each scene syllable. Unset when every syllable is drawn in its style's colors.
@@ -1289,13 +1324,27 @@ function syllableKind(screen: LyricsScreen, segment: LyricSegment): SyllableKind
  * `backgroundOffset` only affects the time map, so it isn't needed to write the subtitles.
  */
 export function createStyledScene(renders: VoiceTrackRender[], backgroundOffset = 0): StyledScene {
-  const titled = renders[0]?.screens.some((screen) => screen.kind === "title") ?? false;
-  const titleOptions = titled ? ownTitleOptions(renders[0].options) : null;
-  const titleStyle = titleOptions && {
-    styleName: TITLE_STYLE_NAME,
-    displayParams: buildDisplayParams(optionsToFormatParams(titleOptions), TITLE_STYLE_NAME),
-    options: titleOptions,
-  };
+  const styles = renders.map(({ styleName, displayParams, options }): SceneStyle => ({
+    styleName,
+    displayParams,
+    options,
+  }));
+  // The index of the style of each line of the title screen.
+  // The title shares the lyrics' style when it looks the same, and the artist the title's.
+  const titleStyles: number[] = [];
+  if (renders[0]?.screens.some((screen) => screen.kind === "title")) {
+    let inherited = 0;
+    titleScreenOptions(renders[0].options).forEach((options, i) => {
+      if (!sameLook(options, styles[inherited].options)) {
+        const styleName = TITLE_STYLE_NAMES[i];
+        const displayParams = buildDisplayParams(optionsToFormatParams(options), styleName);
+        styles.push({ styleName, displayParams, options });
+        inherited = styles.length - 1;
+      }
+      titleStyles.push(inherited);
+    });
+  }
+  const lineStyles: number[] = [];
   const scene: Scene = {
     canvas: { width: SUBTITLE_CANVAS.width, height: SUBTITLE_CANVAS.height },
     timeMap: { songDelay: renders.length > 0 ? songOffset(renders[0]) : 0, backgroundOffset },
@@ -1309,11 +1358,21 @@ export function createStyledScene(renders: VoiceTrackRender[], backgroundOffset 
   const segments = new Map<LyricSegment, number>();
   renders.forEach((render, voice) => {
     for (const screen of render.screens) {
-      const { displayParams, options } =
-        screen.kind === "title" && titleStyle ? titleStyle : render;
+      const { options } = render;
+      const screenStyles = screen.lines.map((_, i) =>
+        screen.kind === "title" ? titleStyles[i] : voice,
+      );
+      lineStyles.push(...screenStyles);
+      const fontSizes = screenStyles.map((style) => styles[style].displayParams.Fontsize as number);
       // The alignment lays out the lyrics. The title screen stays centred.
-      const alignment =
-        screen.kind === "title" ? VerticalAlignment.Middle : options.verticalAlignment;
+      const rowTops =
+        screen.kind === "title"
+          ? screen.getTitleRowTops(fontSizes, options)
+          : screen.lines.map((_, i) =>
+              range(screen.slotOf(i), screen.endSlotOf(i)).map((slot) =>
+                screen.getLineY(slot, fontSizes[i], options.verticalAlignment, options),
+              ),
+            );
       const start = screen.startTimestamp ?? 0;
       const end = screen.endTimestamp;
       const zone = screen.verticalZone;
@@ -1325,9 +1384,7 @@ export function createStyledScene(renders: VoiceTrackRender[], backgroundOffset 
         lane: zone ? { top: zone.top, height: zone.height } : null,
       });
       screen.lines.forEach((line, lineInScreen) => {
-        const tops = range(screen.slotOf(lineInScreen), screen.endSlotOf(lineInScreen)).map(
-          (slot) => screen.getLineY(slot, displayParams.Fontsize as number, alignment, options),
-        );
+        const tops = rowTops[lineInScreen];
         const where = { voice, screen: scene.screens.length - 1, line: scene.lines.length };
         const rows = line.rows.map((row, rowInLine) => ({
           top: tops[rowInLine],
@@ -1364,12 +1421,8 @@ export function createStyledScene(renders: VoiceTrackRender[], backgroundOffset 
   });
   return {
     scene,
-    styles: renders.map(({ styleName, displayParams, options }) => ({
-      styleName,
-      displayParams,
-      options,
-    })),
-    titleStyle,
+    styles,
+    lineStyles,
     assTexts,
   };
 }
@@ -1446,12 +1499,8 @@ function lineEvents(
   });
 }
 
-export function screenStyle(
-  { scene, styles, titleStyle }: StyledScene,
-  screen: number,
-): SceneStyle {
-  const { kind, voice } = scene.screens[screen];
-  return kind === "title" && titleStyle ? titleStyle : styles[voice];
+export function lineStyle({ styles, lineStyles }: StyledScene, line: number): SceneStyle {
+  return styles[lineStyles[line]];
 }
 
 /**
@@ -1474,7 +1523,7 @@ export function stillAssEvents(
   const { scene } = styled;
   return scene.lines
     .map((line, i) => {
-      const { styleName, displayParams, options } = screenStyle(styled, line.screen);
+      const { styleName, displayParams, options } = lineStyle(styled, i);
       const fontName = displayParams.Fontname as string;
       const events = lineEvents(
         styled,
@@ -1491,15 +1540,16 @@ export function stillAssEvents(
     .join("");
 }
 
-export function screenAssEvents(
+export function lineAssEvents(
   styled: StyledScene,
-  screen: number,
+  lineIndex: number,
   widths: Highlight["widths"] = (fragments) => fragments.map((fragment) => fragment.length),
 ): string {
   const { scene } = styled;
-  const { kind, voice } = scene.screens[screen];
-  const { styleName, displayParams, options } = screenStyle(styled, screen);
-  const actor = actorName(scene, voice);
+  const line = scene.lines[lineIndex];
+  const { kind } = scene.screens[line.screen];
+  const { styleName, displayParams, options } = lineStyle(styled, lineIndex);
+  const actor = actorName(scene, line.voice);
   // A sweep tells singers to sing, so the title is drawn without one.
   const sweep = kind !== "title";
   const colorTag = (key: string) => `&H${String(displayParams[key]).slice(-6)}&`;
@@ -1515,12 +1565,7 @@ export function screenAssEvents(
         }
       : undefined;
   const shadow = shadowTags(options);
-  return (
-    scene.lines
-      .filter((line) => line.screen === screen)
-      .flatMap((line) => lineEvents(styled, line, styleName, shadow, actor, sweep, highlight))
-      .join("\n") + "\n"
-  );
+  return lineEvents(styled, line, styleName, shadow, actor, sweep, highlight).join("\n") + "\n";
 }
 
 /**
@@ -1533,9 +1578,9 @@ export function renderAssDocument(
   fonts: FontLibrary,
   projectSettings?: string,
 ): string {
-  const { scene, styles, titleStyle } = styled;
+  const { scene, styles } = styled;
   const formatKeys = Object.keys(styles[0].displayParams);
-  const styleLines = [...styles, ...(titleStyle ? [titleStyle] : [])]
+  const styleLines = styles
     .map((t) => `Style: ${formatKeys.map((k) => t.displayParams[k]).join(",")}`)
     .join("\n");
   // The canvas the line positions in getLineY were computed against.
@@ -1564,12 +1609,12 @@ ${styleLines}
 [Events]
 Format: ${EVENT_FIELDS.join(", ")}
 `;
-  scene.screens.forEach((_, screen) => {
-    const { displayParams } = screenStyle(styled, screen);
+  scene.lines.forEach((_, line) => {
+    const { displayParams } = lineStyle(styled, line);
     const fontName = displayParams.Fontname as string;
     const widths = (fragments: string[]) =>
       fonts.widths(fragments, fontName, displayParams.Fontsize as number);
-    const events = screenAssEvents(styled, screen, widths);
+    const events = lineAssEvents(styled, line, widths);
     assText += withFallbackFonts(events, fontName, fonts.covered(fontName));
   });
   return assText;
@@ -1635,7 +1680,7 @@ function createAutomaticScreens(
     } else if (titled) {
       screens = addTitleScreen(screens, title, artist, introLength, duration);
     }
-    wrapScreens(screens, options, applyVoiceStyle(options, options.titleStyle), fonts);
+    wrapScreens(screens, options, titleScreenOptions(options), fonts);
     if (options.addStaggeredLines) {
       screens = displayQuickLinesEarly(screens, options);
     }

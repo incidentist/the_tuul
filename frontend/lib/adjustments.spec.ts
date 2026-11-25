@@ -21,7 +21,7 @@ import {
   LyricsScreen,
   KaraokeOptions,
   CountInMode,
-  screenAssEvents,
+  lineAssEvents,
   VerticalAlignment,
 } from "./timing";
 import { testLyrics, shortIntroTestEvents } from "./timing.spec";
@@ -93,7 +93,7 @@ function assEvents(screens: LyricsScreen[]): string {
       options: DEFAULT_OPTIONS,
     },
   ]);
-  return styled.scene.screens.map((_, i) => screenAssEvents(styled, i)).join("");
+  return styled.scene.lines.map((_, i) => lineAssEvents(styled, i)).join("");
 }
 
 test("addTitleScreenToShortIntroSong", () => {
@@ -777,7 +777,7 @@ describe("fast lines display early by slot", () => {
         [new LyricsScreen(), ...compileLyricTimings(segments)],
         6,
       );
-      wrapScreens(screens, options, options, fonts);
+      wrapScreens(screens, options, [], fonts);
       return displayQuickLinesEarly(screens, options);
     };
 

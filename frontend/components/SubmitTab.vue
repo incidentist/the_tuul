@@ -601,6 +601,16 @@
             @set="settingsStore.setTitleStyleField"
             @clear="settingsStore.clearTitleStyle()"
           />
+          <style-override-row
+            v-if="videoOptions.addTitleScreen && videoOptions.showTitle"
+            label="Artist"
+            tooltip="Draw the artist's name on the title screen with a font and colors of its own. When this is off, it is drawn like the title."
+            :override="videoOptions.artistStyle"
+            :base="artistBase"
+            :with-secondary="false"
+            @set="settingsStore.setArtistStyleField"
+            @clear="settingsStore.clearArtistStyle()"
+          />
         </settings-section>
         <template v-if="advancedStore.isAdvanced">
           <settings-section
@@ -1150,6 +1160,9 @@ export default defineComponent({
       const style = first === undefined ? undefined : this.settingsStore.getVoiceStyle(first);
       return applyVoiceStyle(this.videoOptions, style);
     },
+    artistBase(): KaraokeOptions {
+      return applyVoiceStyle(this.titleBase, this.videoOptions.titleStyle);
+    },
     songFile(): File | null {
       return this.mediaStore.songFile as File | null;
     },
@@ -1159,6 +1172,7 @@ export default defineComponent({
       const named = [
         videoOptions.font.name,
         videoOptions.titleStyle.fontName,
+        videoOptions.artistStyle.fontName,
         ...Object.values(voiceStyles).map((style) => style.fontName),
       ];
       const used = new Set(named.map((name) => name?.toLowerCase()));

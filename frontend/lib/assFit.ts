@@ -283,6 +283,7 @@ export function shadowOffset(event: AssEvent): [number, number] | undefined {
 export interface FitContext {
   song: { title?: string; artist?: string } | null;
   titleStyle?: KaraokeOptions["titleStyle"];
+  artistStyle?: KaraokeOptions["artistStyle"];
   // How far the file holds the song back, in centiseconds.
   delay: number;
   // How long the song lasts, in seconds, when the file says.
@@ -297,7 +298,7 @@ export interface FitContext {
 export function fitOwnRender(
   document: AssDocument,
   voices: FitVoice[],
-  { song, titleStyle, delay, duration, hints = {} }: FitContext,
+  { song, titleStyle, artistStyle, delay, duration, hints = {} }: FitContext,
 ): FitResult {
   const fileEvents = document.events.filter((event) => !event.comment);
   const lyricEvents = fileEvents.filter((event) => !isInstrumental(event));
@@ -305,7 +306,7 @@ export function fitOwnRender(
   // and only the end of the last fade-out would tell how much longer.
   const songDuration =
     duration ?? Math.max(...fileEvents.map((event) => event.end - delay)) / 100 + LINE_FADE;
-  // The title may cast a shadow of its own.
+  // The title and artist may cast shadows of their own.
   const shadow = fileEvents
     .slice(song ? 2 : 0)
     .map(shadowOffset)
@@ -357,8 +358,9 @@ export function fitOwnRender(
     ...styleOptions(voices[0].style),
     ...fixed,
     ...hints,
-    // The import reads the title style from the file, so it is drawn with but not fitted.
+    // The import reads these styles from the file, so they are drawn with but not fitted.
     ...(titleStyle ? { titleStyle } : {}),
+    ...(artistStyle ? { artistStyle } : {}),
     useStoredDisplayPeriods: false,
   };
   const observed = new Set<FittedKey>();

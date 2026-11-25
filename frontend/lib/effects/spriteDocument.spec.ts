@@ -146,18 +146,22 @@ describe("spriteDocument", () => {
     });
   });
 
-  it("lists the original colors, including the title's", () => {
+  it("lists the original colors, including the title's and the artist's", () => {
     const { scene, sprites } = documents({
       ...OPTIONS,
       titleStyle: { primary: BuefyColor.parse("#c86432") },
+      artistStyle: { primary: BuefyColor.parse("#3264c8") },
     });
     const { colors } = sprites();
-    const of = (kind: string) => {
-      const syllable = scene.syllables.findIndex((s) => s.kind === kind);
+    const of = (kind: string, text?: string) => {
+      const syllable = scene.syllables.findIndex(
+        (s) => s.kind === kind && (text === undefined || s.text === text),
+      );
       return colors.slice(syllable * 4, syllable * 4 + 4);
     };
 
     expect(of("sung")).toEqual([0x010203, 0x040506, 0x070809, 0x0a0b0c]);
-    expect(of("title")).toEqual([0xc86432, 0x040506, 0x070809, 0x0a0b0c]);
+    expect(of("title", "Title")).toEqual([0xc86432, 0x040506, 0x070809, 0x0a0b0c]);
+    expect(of("title", "Artist")).toEqual([0x3264c8, 0x040506, 0x070809, 0x0a0b0c]);
   });
 });

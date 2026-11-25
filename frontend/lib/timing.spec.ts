@@ -653,6 +653,91 @@ describe("the title style", () => {
   });
 });
 
+describe("the artist style", () => {
+  const render = (overrides: Partial<KaraokeOptions>) =>
+    createAssFile(
+      fromEvents(testLyrics, shortIntroTestEvents),
+      60,
+      "Pale Moon",
+      "The Placeholders",
+      { ...DEFAULT_OPTIONS, instrumentalThreshold: 0, ...overrides },
+    );
+  const styles = (file: string) => file.match(/(?<=^Style: )[^,]*,[^,]*,[^,]*,[^,]*/gm);
+  // The style and height of each line of the title screen.
+  const titleLines = (file: string) =>
+    (file.match(/^Dialogue: .*$/gm) ?? []).slice(0, 2).map((line) => {
+      const fields = line.split(",");
+      return [fields[3], Number(fields[7])];
+    });
+
+  it("inherits what it leaves out from the title's style", () => {
+    const file = render({
+      titleStyle: { fontName: "Georgia", fontSize: 30, shadowX: 1 },
+      artistStyle: { primary: BuefyColor.parse("#112233") },
+    });
+
+    expect(styles(file)).toEqual([
+      "Default,Arial Narrow,20,&H00FF00FF",
+      "Title,Georgia,30,&H00FF00FF",
+      "Artist,Georgia,30,&H00332211",
+    ]);
+    expect(file).toMatch(/,Artist,.*\{\\xshad1\\yshad0\}.*The Placeholders$/m);
+  });
+
+  it("can be set while the title is drawn like the lyrics", () => {
+    const file = render({ artistStyle: { italic: true } });
+
+    expect(titleLines(file).map(([style]) => style)).toEqual(["Default", "Artist"]);
+    expect(file).not.toContain("Style: Title,");
+  });
+
+  it("is left out when it would draw the artist like the title", () => {
+    const titleStyle = { fontSize: 30 };
+
+    expect(render({ titleStyle, artistStyle: { fontSize: 30 } })).toBe(render({ titleStyle }));
+    expect(render({ titleStyle })).not.toContain("Artist,");
+  });
+
+  it("keeps the two lines centered together in different sizes", () => {
+    // The title takes a row of 40 * 1.5, and the artist's glyphs 20 * 1.12.
+    const large = render({ titleStyle: { fontSize: 40 }, artistStyle: { fontSize: 20 } });
+    expect(titleLines(large)).toEqual([
+      ["Title", 103],
+      ["Artist", 163],
+    ]);
+
+    // The title takes a row of 20 * 1.5, and the artist's glyphs 40 * 1.12.
+    const small = render({ titleStyle: { fontSize: 20 }, artistStyle: { fontSize: 40 } });
+    expect(titleLines(small)).toEqual([
+      ["Default", 107],
+      ["Artist", 137],
+    ]);
+  });
+
+  it("starts the artist below every row of a long title", () => {
+    const file = createAssFile(
+      fromEvents(testLyrics, shortIntroTestEvents),
+      60,
+      "A title too long for a single row of the title screen",
+      "The Placeholders",
+      {
+        ...DEFAULT_OPTIONS,
+        instrumentalThreshold: 0,
+        titleStyle: { fontSize: 40 },
+        artistStyle: { fontSize: 20 },
+      },
+    );
+    const tops = (style: string) =>
+      [...file.matchAll(new RegExp(`^Dialogue: [^,]*,[^,]*,[^,]*,${style},.*$`, "gm"))].map(
+        ([line]) => Number(line.split(",")[7]),
+      );
+    const titleTops = tops("Title");
+
+    expect(titleTops.length).toBeGreaterThan(1);
+    expect(tops("Artist")).toEqual([titleTops[titleTops.length - 1] + 60]);
+  });
+});
+
 test("addCountIn", () => {
   const songDuration = 60.0;
   const lyrics = "That was a long intro\nToo bad nothing rhymes with intro";

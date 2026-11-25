@@ -1150,6 +1150,7 @@ export default defineComponent({
             const named = [
               videoOptions.font.name,
               videoOptions.titleStyle.fontName,
+              videoOptions.artistStyle.fontName,
               ...Object.values(voiceStyles).map((style) => style.fontName),
             ];
             if (!named.some((name) => name?.toLowerCase() === face)) {

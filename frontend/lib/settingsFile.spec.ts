@@ -178,11 +178,11 @@ describe("parseSettingsYaml", () => {
     expect(parsed.warnings.join("\n")).toContain("videoOptions.titleScreenDuration");
   });
 
-  test("reads an empty title style, which draws the title like the lyrics", () => {
-    const parsed = parseSettingsYaml("videoOptions:\n  titleStyle: {}\n");
+  test("reads an empty title or artist style, which inherits every field", () => {
+    const parsed = parseSettingsYaml("videoOptions:\n  titleStyle: {}\n  artistStyle: {}\n");
 
     expect(parsed.warnings).toEqual([]);
-    expect(parsed.videoOptions).toEqual({ titleStyle: {} });
+    expect(parsed.videoOptions).toEqual({ titleStyle: {}, artistStyle: {} });
   });
 
   test("reads the highlight mode, and skips one it doesn't know", () => {
@@ -402,6 +402,7 @@ describe("serializeSettingsYaml", () => {
       titleScreenDuration: 5.5,
       showTitle: false,
       titleStyle: { fontName: "Georgia", primary: Color.parse("#123456"), shadowX: 2 },
+      artistStyle: { fontSize: 20, primary: Color.parse("#654321") },
       countInMode: "line",
       countInText: "1 2 3 ",
       dynamicCountIns: false,
@@ -447,6 +448,8 @@ describe("serializeSettingsYaml", () => {
     });
     expect(parsed.videoOptions.color?.primary.toString()).toBe("#222222");
     expect(parsed.videoOptions.color?.shadow?.toString()).toBe("#555555");
+    expect(parsed.videoOptions.artistStyle?.fontSize).toBe(20);
+    expect(parsed.videoOptions.artistStyle?.primary?.toString()).toBe("#654321");
     expect(parsed.videoOptions.outlineWidth).toBe(2);
     expect(parsed.videoOptions.shadowY).toBe(-1);
     expect(parsed.videoOptions.resolution).toBe("720p");
@@ -512,6 +515,7 @@ describe("serializeSubtitleSettings", () => {
       titleScreenDuration: 4,
       showTitle: true,
       titleStyle: {},
+      artistStyle: {},
       countInMode: "line",
       countInText: "",
       instrumentalThreshold: 5.6,

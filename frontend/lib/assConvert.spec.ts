@@ -142,6 +142,36 @@ describe("assToProjectFiles on the app's own files", () => {
     expect(rerender(imported)).toBe(text);
   });
 
+  it("reads the artist's own style back, relative to the title's", () => {
+    const options = {
+      ...DEFAULT_KARAOKE_OPTIONS,
+      titleStyle: { fontName: "Georgia", fontSize: 40, shadowX: 1 },
+      artistStyle: {
+        fontName: "Arial Narrow",
+        fontSize: 24,
+        primary: BuefyColor.parse("#112233"),
+        shadowY: 2,
+      },
+    };
+    const text = render([{ voice: "Voice 1", segments }], options);
+    const imported = assToProjectFiles(text, { fonts: FONTS });
+    const { titleStyle, artistStyle } = parseSettingsYaml(imported.settings).videoOptions;
+
+    expect(imported.warnings).toEqual([]);
+    expect(titleStyle).toMatchObject({ fontName: "Georgia", fontSize: 40, shadowX: 1 });
+    expect(artistStyle).toMatchObject({ fontName: "Arial Narrow", fontSize: 24, shadowY: 2 });
+    expect(artistStyle?.primary?.toString()).toBe("#112233");
+    expect(artistStyle).not.toHaveProperty("shadowX");
+    expect(rerender(imported)).toBe(text);
+  });
+
+  it("reads an artist drawn like the title as having no style of its own", () => {
+    const options = { ...DEFAULT_KARAOKE_OPTIONS, titleStyle: { fontSize: 30, shadowX: 1 } };
+    const imported = roundTrip([{ voice: "Voice 1", segments }], options);
+
+    expect(parseSettingsYaml(imported.settings).videoOptions.artistStyle).toEqual({});
+  });
+
   it("keeps the timings of a blank title screen in the song's time", () => {
     const early = segments.map((segment) => ({
       ...segment,

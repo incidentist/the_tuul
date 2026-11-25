@@ -47,15 +47,15 @@ export function rowBudget(options: KaraokeOptions): number {
 /**
  * Break every line of the lyrics and title screens into rows,
  * and move the lines below a line with several rows down by its extra rows.
+ * `titleOptions` holds the options of each line of the title screen.
  */
 export function wrapScreens(
   screens: LyricsScreen[],
   options: KaraokeOptions,
-  titleOptions: KaraokeOptions,
+  titleOptions: KaraokeOptions[],
   fonts: FontLibrary,
 ): void {
   for (const screen of screens.filter(({ kind }) => kind !== "instrumental")) {
-    const style = screen.kind === "title" ? titleOptions : options;
     const slots = screen.slots;
     let extraRows = 0;
     screen.lines.forEach((line, i) => {
@@ -64,7 +64,7 @@ export function wrapScreens(
         screen.kind === "lyrics" && mayGetOverlappingCountIn(line, i, options)
           ? overlappingCountInText(options)
           : "";
-      wrapLine(line, style, fonts, reserved);
+      wrapLine(line, screen.kind === "title" ? titleOptions[i] : options, fonts, reserved);
       line.slot = screen.slotOf(i) + extraRows;
       extraRows += line.rowCount - 1;
     });

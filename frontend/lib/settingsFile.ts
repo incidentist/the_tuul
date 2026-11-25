@@ -92,7 +92,7 @@ function settingsDocument({
   voiceStyles,
 }: SettingsFileSource): Record<string, unknown> {
   // The video options' own model gives way to `separationModel`, the one the user actually picked.
-  const { vocalSeparationModel, color, titleStyle, ...rest } = videoOptions;
+  const { vocalSeparationModel, color, titleStyle, artistStyle, ...rest } = videoOptions;
   const styledVoices = Object.entries(voiceStyles).filter(([, style]) => !isEmptyOverride(style));
   const document: Record<string, unknown> = {
     song,
@@ -103,6 +103,7 @@ function settingsDocument({
     videoOptions: {
       ...rest,
       titleStyle: serializeVoiceStyle(titleStyle),
+      artistStyle: serializeVoiceStyle(artistStyle),
       color: Object.fromEntries(
         Object.entries(color).flatMap(([field, value]) =>
           value ? [[field, value.toString()]] : [],
@@ -249,6 +250,8 @@ const GAP_SECONDS_OPTIONS = ["gapPostRoll", "gapMinLength", "gapFade"] as const;
 
 const SHADOW_OFFSET_OPTIONS = ["shadowX", "shadowY"] as const;
 
+const STYLE_OPTIONS = ["titleStyle", "artistStyle"] as const;
+
 // Files written before count-ins gained a "line" mode say addCountIns: true/false.
 const LEGACY_COUNT_IN_KEY = "addCountIns";
 
@@ -268,6 +271,7 @@ const KNOWN_VIDEO_OPTIONS = [
   ...POSITIVE_NUMBER_OPTIONS,
   ...GAP_SECONDS_OPTIONS,
   ...SHADOW_OFFSET_OPTIONS,
+  ...STYLE_OPTIONS,
   "gapPreRoll",
   "gapLevelBalance",
   "outlineWidth",
@@ -286,7 +290,6 @@ const KNOWN_VIDEO_OPTIONS = [
   "lineSpacing",
   "topMargin",
   "font",
-  "titleStyle",
   "color",
   "vocalSeparationModel",
   "visualEffects",
@@ -734,12 +737,15 @@ function parseVideoOptions(raw: unknown, warnings: string[]): Partial<VideoSetti
     }
   }
 
-  // An empty title style is a setting of its own: the title is drawn like the lyrics.
-  if (raw.titleStyle !== undefined && raw.titleStyle !== null) {
-    if (isMapping(raw.titleStyle)) {
-      options.titleStyle = parseVoiceStyle(raw.titleStyle, "videoOptions.titleStyle", warnings);
+  // An empty style is a setting of its own: the title is drawn like the lyrics,
+  // and the artist like the title.
+  for (const key of STYLE_OPTIONS) {
+    const style = raw[key];
+    if (style === undefined || style === null) continue;
+    if (isMapping(style)) {
+      options[key] = parseVoiceStyle(style, `videoOptions.${key}`, warnings);
     } else {
-      warnings.push("videoOptions.titleStyle: expected a mapping, ignoring it");
+      warnings.push(`videoOptions.${key}: expected a mapping, ignoring it`);
     }
   }
 

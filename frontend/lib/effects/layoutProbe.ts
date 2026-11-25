@@ -153,7 +153,6 @@ export function createLayoutProbe(
     ...styled,
     scene: { ...scene, lines: scene.lines.map((line) => ({ ...line, fadeIn: 0, fadeOut: 0 })) },
     styles: styled.styles.map(withoutShadow),
-    titleStyle: styled.titleStyle && withoutShadow(styled.titleStyle),
   };
   const reference = withoutOutlines(renderAssDocument(plain, fonts));
   const assTexts = styled.assTexts.map((text, i) => withIdColor(text, syllables[i]));
