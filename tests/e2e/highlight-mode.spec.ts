@@ -4,6 +4,7 @@ import {
   enableAdvancedMode,
   getFixturePath,
   navigateToTab,
+  openSettingsSection,
   setupTestEnvironment,
   TabId,
 } from "./utils";
@@ -23,6 +24,7 @@ test.describe("Highlight mode", () => {
       .locator('[name="kbp-file-upload"] input[type="file"]')
       .setInputFiles(getFixturePath("song.kbp"));
     await navigateToTab(page, TabId.Submit);
+    await openSettingsSection(page, "Lyric Display");
   });
 
   test("lights the lyrics word by word, in the subtitles and the settings file", async ({

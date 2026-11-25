@@ -15,332 +15,340 @@
         @transitionend="updateScrollHints"
       >
         <h2 class="title">More Settings</h2>
-        <b-field horizontal>
-          <template #label>
-            Count-Ins
-            <viewport-tooltip
-              wide
-              label="Add count-in characters so you know when to start singing: before each screen, or before any line that follows a gap"
+        <settings-section title="Count-Ins" id="count-ins" initially-open>
+          <b-field horizontal>
+            <template #label>
+              Count-Ins
+              <viewport-tooltip
+                wide
+                label="Add count-in characters so you know when to start singing: before each screen, or before any line that follows a gap"
+              >
+                <b-icon size="is-small" icon="circle-question"></b-icon>
+              </viewport-tooltip>
+            </template>
+            <b-radio-button
+              v-model="videoOptions.countInMode"
+              native-value="none"
+              type="is-primary is-light is-outlined"
             >
-              <b-icon size="is-small" icon="circle-question"></b-icon>
-            </viewport-tooltip>
-          </template>
-          <b-radio-button
-            v-model="videoOptions.countInMode"
-            native-value="none"
-            type="is-primary is-light is-outlined"
-          >
-            <span>None</span>
-          </b-radio-button>
-          <b-radio-button
-            v-model="videoOptions.countInMode"
-            native-value="screen"
-            type="is-primary is-light is-outlined"
-          >
-            <span>Screen start</span>
-          </b-radio-button>
-          <b-radio-button
-            v-model="videoOptions.countInMode"
-            native-value="line"
-            type="is-primary is-light is-outlined"
-          >
-            <span>Line start</span>
-          </b-radio-button>
-        </b-field>
-        <template v-if="videoOptions.countInMode !== 'none'">
-          <b-field horizontal>
-            <template #label>
-              Dynamic Count-Ins
-              <viewport-tooltip
-                wide
-                label="Split the count-in text into up to three marks: a long gap gets them all and shorter gaps get fewer. A gap too short for one still gets the last mark, which starts while the previous line is being sung, as long as the line is already on screen. Turn this off to show the whole text for a fixed length instead"
-              >
-                <b-icon size="is-small" icon="circle-question"></b-icon>
-              </viewport-tooltip>
-            </template>
-            <b-switch v-model="videoOptions.dynamicCountIns"></b-switch>
+              <span>None</span>
+            </b-radio-button>
+            <b-radio-button
+              v-model="videoOptions.countInMode"
+              native-value="screen"
+              type="is-primary is-light is-outlined"
+            >
+              <span>Screen start</span>
+            </b-radio-button>
+            <b-radio-button
+              v-model="videoOptions.countInMode"
+              native-value="line"
+              type="is-primary is-light is-outlined"
+            >
+              <span>Line start</span>
+            </b-radio-button>
           </b-field>
-          <b-field horizontal>
-            <template #label>
-              Count-In Text
-              <viewport-tooltip
-                wide
-                :label="
-                  videoOptions.dynamicCountIns
-                    ? 'What a count-in shows before the singing starts, split by word if it has spaces and by character otherwise. Leave it empty to draw blocks'
-                    : 'What a count-in shows before the singing starts'
-                "
-              >
-                <b-icon size="is-small" icon="circle-question"></b-icon>
-              </viewport-tooltip>
-            </template>
-            <b-field>
-              <b-input
-                ref="countInInput"
-                expanded
-                :model-value="videoOptions.countInText"
-                @update:model-value="
-                  (v: string | number | undefined) => (videoOptions.countInText = String(v ?? ''))
-                "
-              ></b-input>
-              <p class="control">
-                <SymbolPicker :groups="countInSymbols" @pick="insertCountInSymbol" />
-              </p>
+          <template v-if="videoOptions.countInMode !== 'none'">
+            <b-field horizontal>
+              <template #label>
+                Dynamic Count-Ins
+                <viewport-tooltip
+                  wide
+                  label="Split the count-in text into up to three marks: a long gap gets them all and shorter gaps get fewer. A gap too short for one still gets the last mark, which starts while the previous line is being sung, as long as the line is already on screen. Turn this off to show the whole text for a fixed length instead"
+                >
+                  <b-icon size="is-small" icon="circle-question"></b-icon>
+                </viewport-tooltip>
+              </template>
+              <b-switch v-model="videoOptions.dynamicCountIns"></b-switch>
             </b-field>
+            <b-field horizontal>
+              <template #label>
+                Count-In Text
+                <viewport-tooltip
+                  wide
+                  :label="
+                    videoOptions.dynamicCountIns
+                      ? 'What a count-in shows before the singing starts, split by word if it has spaces and by character otherwise. Leave it empty to draw blocks'
+                      : 'What a count-in shows before the singing starts'
+                  "
+                >
+                  <b-icon size="is-small" icon="circle-question"></b-icon>
+                </viewport-tooltip>
+              </template>
+              <b-field>
+                <b-input
+                  ref="countInInput"
+                  expanded
+                  :model-value="videoOptions.countInText"
+                  @update:model-value="
+                    (v: string | number | undefined) => (videoOptions.countInText = String(v ?? ''))
+                  "
+                ></b-input>
+                <p class="control">
+                  <SymbolPicker :groups="countInSymbols" @pick="insertCountInSymbol" />
+                </p>
+              </b-field>
+            </b-field>
+            <b-field horizontal>
+              <template #label>
+                Count-In Gap
+                <viewport-tooltip
+                  wide
+                  :label="
+                    videoOptions.dynamicCountIns
+                      ? 'A line that starts this long after the previous one gets every mark, and shorter gaps get fewer, down to the last mark alone. A full count-in lasts this long, with its marks evenly spaced'
+                      : 'Add a count-in when a line starts more than this many seconds after the previous line ends'
+                  "
+                >
+                  <b-icon size="is-small" icon="circle-question"></b-icon>
+                </viewport-tooltip>
+              </template>
+              <b-numberinput
+                expanded
+                :model-value="videoOptions.countInThreshold"
+                :min="0.5"
+                :step="0.1"
+                :min-step="0.01"
+                @update:model-value="
+                  (v: number | null | undefined) =>
+                    (videoOptions.countInThreshold = Number(v ?? videoOptions.countInThreshold))
+                "
+                controls-position="compact"
+              ></b-numberinput>
+            </b-field>
+            <b-field v-if="!videoOptions.dynamicCountIns" horizontal>
+              <template #label>
+                Count-In Length
+                <viewport-tooltip
+                  wide
+                  label="How many seconds a count-in lasts. Can't be longer than the gap above."
+                >
+                  <b-icon size="is-small" icon="circle-question"></b-icon>
+                </viewport-tooltip>
+              </template>
+              <b-numberinput
+                expanded
+                :model-value="videoOptions.countInDuration"
+                :min="0.5"
+                :max="videoOptions.countInThreshold"
+                :step="0.1"
+                :min-step="0.01"
+                @update:model-value="
+                  (v: number | null | undefined) =>
+                    (videoOptions.countInDuration = Number(v ?? videoOptions.countInDuration))
+                "
+                controls-position="compact"
+              ></b-numberinput>
+            </b-field>
+          </template>
+        </settings-section>
+        <settings-section title="Lyric Display" id="lyric-display">
+          <b-field horizontal>
+            <template #label>
+              Instrumental Breaks
+              <viewport-tooltip
+                wide
+                label="How many seconds without lyrics get a screen that counts down the instrumental. 0 turns them off."
+              >
+                <b-icon size="is-small" icon="circle-question"></b-icon>
+              </viewport-tooltip>
+            </template>
+            <b-numberinput
+              expanded
+              :model-value="videoOptions.instrumentalThreshold"
+              :min="0"
+              :step="0.5"
+              :min-step="0.01"
+              @update:model-value="
+                (v: number | null | undefined) =>
+                  (videoOptions.instrumentalThreshold = Number(
+                    v ?? videoOptions.instrumentalThreshold,
+                  ))
+              "
+              controls-position="compact"
+            ></b-numberinput>
           </b-field>
           <b-field horizontal>
             <template #label>
-              Count-In Gap
+              Show Fast Lines Early
               <viewport-tooltip
                 wide
-                :label="
-                  videoOptions.dynamicCountIns
-                    ? 'A line that starts this long after the previous one gets every mark, and shorter gaps get fewer, down to the last mark alone. A full count-in lasts this long, with its marks evenly spaced'
-                    : 'Add a count-in when a line starts more than this many seconds after the previous line ends'
-                "
+                label="Show the first few lines of a screen early if it starts right after the previous screen ends"
               >
                 <b-icon size="is-small" icon="circle-question"></b-icon>
-              </viewport-tooltip>
-            </template>
-            <b-numberinput
-              expanded
-              :model-value="videoOptions.countInThreshold"
-              :min="0.5"
-              :step="0.1"
-              :min-step="0.01"
-              @update:model-value="
-                (v: number | null | undefined) =>
-                  (videoOptions.countInThreshold = Number(v ?? videoOptions.countInThreshold))
-              "
-              controls-position="compact"
-            ></b-numberinput>
-          </b-field>
-          <b-field v-if="!videoOptions.dynamicCountIns" horizontal>
+              </viewport-tooltip> </template
+            ><b-switch v-model="videoOptions.addStaggeredLines"></b-switch
+          ></b-field>
+          <b-field v-if="advancedStore.isAdvanced" horizontal>
             <template #label>
-              Count-In Length
+              <span id="highlight-label">Highlight </span>
               <viewport-tooltip
                 wide
-                label="How many seconds a count-in lasts. Can't be longer than the gap above."
+                label="How the lyrics change from the secondary color to the primary color as they are sung. A sweep fills each syllable from left to right over its length, and an instant change colors it all at its start. By word does the same for whole words. None keeps the lyrics in the secondary color."
+              >
+                <b-icon size="is-small" icon="circle-question"></b-icon>
+              </viewport-tooltip>
+            </template>
+            <b-select
+              expanded
+              v-bind="{ 'aria-labelledby': 'highlight-label' }"
+              :model-value="videoOptions.highlightMode"
+              @update:model-value="(v: string) => (videoOptions.highlightMode = v as HighlightMode)"
+            >
+              <option v-for="(label, mode) in highlightLabels" :key="mode" :value="mode">
+                {{ label }}
+              </option>
+            </b-select>
+          </b-field>
+          <b-field v-if="advancedStore.isAdvanced && timingsStore.hasDisplayPeriods" horizontal>
+            <template #label>
+              Use Line Display Times
+              <viewport-tooltip
+                wide
+                label="Show each line when its display times say, as set in the Edit tab or imported from a KBP file. When off, the automatic rules apply. The times are kept either way, and the KBP export still writes them."
+              >
+                <b-icon size="is-small" icon="circle-question"></b-icon>
+              </viewport-tooltip> </template
+            ><b-switch v-model="videoOptions.useStoredDisplayPeriods"></b-switch
+          ></b-field>
+        </settings-section>
+        <settings-section title="Background" id="background" initially-open>
+          <file-upload
+            horizontal
+            expanded
+            name="background-upload"
+            label="Background"
+            tooltip="An image or video behind the lyrics, in place of the background color. Loading a YouTube video puts its video here."
+            :accept="backgroundExtensions"
+            :model-value="backgroundFile"
+            @update:model-value="onBackgroundSelect"
+          />
+          <b-field v-if="background" horizontal label="Use Background">
+            <b-switch v-model="videoOptions.useBackground"></b-switch
+          ></b-field>
+          <b-field v-if="background && videoOptions.useBackground" horizontal>
+            <template #label>
+              Background Fit
+              <viewport-tooltip
+                wide
+                label="Fill covers the whole frame and crops what overflows. Fit shows the whole background, with bars in the background color."
+              >
+                <b-icon size="is-small" icon="circle-question"></b-icon>
+              </viewport-tooltip>
+            </template>
+            <b-select v-model="videoOptions.backgroundFit" expanded>
+              <option value="fill">Fill</option>
+              <option value="fit">Fit</option>
+            </b-select>
+          </b-field>
+          <b-field
+            v-if="background && videoOptions.useBackground && backgroundKind === 'video'"
+            horizontal
+          >
+            <template #label>
+              Video Offset
+              <viewport-tooltip
+                wide
+                label="Seconds to move the background video by when it is out of sync with the backing track. A positive offset delays the video, and a negative one skips its start."
               >
                 <b-icon size="is-small" icon="circle-question"></b-icon>
               </viewport-tooltip>
             </template>
             <b-numberinput
               expanded
-              :model-value="videoOptions.countInDuration"
-              :min="0.5"
-              :max="videoOptions.countInThreshold"
-              :step="0.1"
+              :model-value="mediaStore.backgroundVideoOffset"
+              :step="0.05"
               :min-step="0.01"
               @update:model-value="
                 (v: number | null | undefined) =>
-                  (videoOptions.countInDuration = Number(v ?? videoOptions.countInDuration))
+                  (mediaStore.backgroundVideoOffset = Number(v ?? mediaStore.backgroundVideoOffset))
               "
               controls-position="compact"
             ></b-numberinput>
           </b-field>
-        </template>
-        <b-field horizontal>
-          <template #label>
-            Instrumental Breaks
-            <viewport-tooltip
-              wide
-              label="How many seconds without lyrics get a screen that counts down the instrumental. 0 turns them off."
-            >
-              <b-icon size="is-small" icon="circle-question"></b-icon>
-            </viewport-tooltip>
-          </template>
-          <b-numberinput
-            expanded
-            :model-value="videoOptions.instrumentalThreshold"
-            :min="0"
-            :step="0.5"
-            :min-step="0.01"
-            @update:model-value="
-              (v: number | null | undefined) =>
-                (videoOptions.instrumentalThreshold = Number(
-                  v ?? videoOptions.instrumentalThreshold,
-                ))
-            "
-            controls-position="compact"
-          ></b-numberinput>
-        </b-field>
-        <b-field horizontal>
-          <template #label>
-            Show Fast Lines Early
-            <viewport-tooltip
-              wide
-              label="Show the first few lines of a screen early if it starts right after the previous screen ends"
-            >
-              <b-icon size="is-small" icon="circle-question"></b-icon>
-            </viewport-tooltip> </template
-          ><b-switch v-model="videoOptions.addStaggeredLines"></b-switch
-        ></b-field>
-        <b-field v-if="advancedStore.isAdvanced" horizontal>
-          <template #label>
-            <span id="highlight-label">Highlight </span>
-            <viewport-tooltip
-              wide
-              label="How the lyrics change from the secondary color to the primary color as they are sung. A sweep fills each syllable from left to right over its length, and an instant change colors it all at its start. By word does the same for whole words. None keeps the lyrics in the secondary color."
-            >
-              <b-icon size="is-small" icon="circle-question"></b-icon>
-            </viewport-tooltip>
-          </template>
-          <b-select
-            expanded
-            v-bind="{ 'aria-labelledby': 'highlight-label' }"
-            :model-value="videoOptions.highlightMode"
-            @update:model-value="(v: string) => (videoOptions.highlightMode = v as HighlightMode)"
+        </settings-section>
+        <settings-section title="Output" id="output" initially-open>
+          <b-field
+            v-if="mediaStore.backingSources.length > 0 || rendersFullTrack"
+            horizontal
+            label="Backing Track"
           >
-            <option v-for="(label, mode) in highlightLabels" :key="mode" :value="mode">
-              {{ label }}
-            </option>
-          </b-select>
-        </b-field>
-        <b-field v-if="advancedStore.isAdvanced && timingsStore.hasDisplayPeriods" horizontal>
-          <template #label>
-            Use Line Display Times
-            <viewport-tooltip
-              wide
-              label="Show each line when its display times say, as set in the Edit tab or imported from a KBP file. When off, the automatic rules apply. The times are kept either way, and the KBP export still writes them."
-            >
-              <b-icon size="is-small" icon="circle-question"></b-icon>
-            </viewport-tooltip> </template
-          ><b-switch v-model="videoOptions.useStoredDisplayPeriods"></b-switch
-        ></b-field>
-        <file-upload
-          horizontal
-          expanded
-          name="background-upload"
-          label="Background"
-          tooltip="An image or video behind the lyrics, in place of the background color. Loading a YouTube video puts its video here."
-          :accept="backgroundExtensions"
-          :model-value="backgroundFile"
-          @update:model-value="onBackgroundSelect"
-        />
-        <b-field v-if="background" horizontal label="Use Background">
-          <b-switch v-model="videoOptions.useBackground"></b-switch
-        ></b-field>
-        <b-field v-if="background && videoOptions.useBackground" horizontal>
-          <template #label>
-            Background Fit
-            <viewport-tooltip
-              wide
-              label="Fill covers the whole frame and crops what overflows. Fit shows the whole background, with bars in the background color."
-            >
-              <b-icon size="is-small" icon="circle-question"></b-icon>
-            </viewport-tooltip>
-          </template>
-          <b-select v-model="videoOptions.backgroundFit" expanded>
-            <option value="fill">Fill</option>
-            <option value="fit">Fit</option>
-          </b-select>
-        </b-field>
-        <b-field
-          v-if="background && videoOptions.useBackground && backgroundKind === 'video'"
-          horizontal
-        >
-          <template #label>
-            Video Offset
-            <viewport-tooltip
-              wide
-              label="Seconds to move the background video by when it is out of sync with the backing track. A positive offset delays the video, and a negative one skips its start."
-            >
-              <b-icon size="is-small" icon="circle-question"></b-icon>
-            </viewport-tooltip>
-          </template>
-          <b-numberinput
-            expanded
-            :model-value="mediaStore.backgroundVideoOffset"
-            :step="0.05"
-            :min-step="0.01"
-            @update:model-value="
-              (v: number | null | undefined) =>
-                (mediaStore.backgroundVideoOffset = Number(v ?? mediaStore.backgroundVideoOffset))
-            "
-            controls-position="compact"
-          ></b-numberinput>
-        </b-field>
-        <b-field
-          v-if="mediaStore.backingSources.length > 0 || rendersFullTrack"
-          horizontal
-          label="Backing Track"
-        >
-          <track-select
-            kind="backing"
-            :include-full="advancedStore.isAdvanced"
-            expanded
-            :model-value="rendersFullTrack ? 'full' : (mediaStore.separatedTrack?.source ?? null)"
-            @update:model-value="(v: 'full' | TrackSource) => (mediaStore.renderTrackSource = v)"
-          />
-        </b-field>
-        <b-field
-          v-if="advancedStore.isAdvanced && !rendersFullTrack"
-          horizontal
-          :message="restoreGapsMessage"
-        >
-          <template #label>
-            Restore Gaps
-            <viewport-tooltip
-              wide
-              label="Play the original song instead of the backing track where nobody sings, so only the sung parts lose what the separation removed"
-            >
-              <b-icon size="is-small" icon="circle-question"></b-icon>
-            </viewport-tooltip> </template
-          ><b-switch v-model="videoOptions.restoreGaps"></b-switch
-        ></b-field>
-        <b-field horizontal>
-          <template #label>
-            Video Format
-            <viewport-tooltip
-              wide
-              :label="`MKV also carries ${mkvExtraTracks} as extra audio tracks, for players that can switch between them`"
-            >
-              <b-icon size="is-small" icon="circle-question"></b-icon>
-            </viewport-tooltip>
-          </template>
-          <b-select
-            expanded
-            :model-value="videoOptions.outputFormat"
-            @update:model-value="(v: string) => (videoOptions.outputFormat = v as OutputFormat)"
+            <track-select
+              kind="backing"
+              :include-full="advancedStore.isAdvanced"
+              expanded
+              :model-value="rendersFullTrack ? 'full' : (mediaStore.separatedTrack?.source ?? null)"
+              @update:model-value="(v: 'full' | TrackSource) => (mediaStore.renderTrackSource = v)"
+            />
+          </b-field>
+          <b-field
+            v-if="advancedStore.isAdvanced && !rendersFullTrack"
+            horizontal
+            :message="restoreGapsMessage"
           >
-            <option v-for="(label, format) in outputFormatLabels" :key="format" :value="format">
-              {{ label }}
-            </option>
-          </b-select>
-        </b-field>
-        <b-field v-if="advancedStore.isAdvanced" horizontal label="Resolution">
-          <b-select v-model="videoOptions.resolution" expanded>
-            <option v-for="resolution in resolutions" :key="resolution" :value="resolution">
-              {{ resolution }}
-            </option>
-          </b-select>
-        </b-field>
-        <b-field v-if="advancedStore.isAdvanced" horizontal label="Frame Rate">
-          <b-select v-model="videoOptions.frameRate" expanded>
-            <option v-for="rate in frameRates" :key="rate" :value="rate">{{ rate }} fps</option>
-          </b-select>
-        </b-field>
-        <b-field v-if="advancedStore.isAdvanced" horizontal>
-          <template #label>
-            Quality
-            <viewport-tooltip
-              wide
-              label="High keeps more of the background's detail, for files two to four times as large and a render about a quarter slower"
+            <template #label>
+              Restore Gaps
+              <viewport-tooltip
+                wide
+                label="Play the original song instead of the backing track where nobody sings, so only the sung parts lose what the separation removed"
+              >
+                <b-icon size="is-small" icon="circle-question"></b-icon>
+              </viewport-tooltip> </template
+            ><b-switch v-model="videoOptions.restoreGaps"></b-switch
+          ></b-field>
+          <b-field horizontal>
+            <template #label>
+              Video Format
+              <viewport-tooltip
+                wide
+                :label="`MKV also carries ${mkvExtraTracks} as extra audio tracks, for players that can switch between them`"
+              >
+                <b-icon size="is-small" icon="circle-question"></b-icon>
+              </viewport-tooltip>
+            </template>
+            <b-select
+              expanded
+              :model-value="videoOptions.outputFormat"
+              @update:model-value="(v: string) => (videoOptions.outputFormat = v as OutputFormat)"
             >
-              <b-icon size="is-small" icon="circle-question"></b-icon>
-            </viewport-tooltip>
-          </template>
-          <b-select
-            expanded
-            :model-value="videoOptions.quality"
-            @update:model-value="(v: string) => (videoOptions.quality = v as RenderQuality)"
-          >
-            <option v-for="(label, quality) in qualityLabels" :key="quality" :value="quality">
-              {{ label }}
-            </option>
-          </b-select>
-        </b-field>
+              <option v-for="(label, format) in outputFormatLabels" :key="format" :value="format">
+                {{ label }}
+              </option>
+            </b-select>
+          </b-field>
+          <b-field v-if="advancedStore.isAdvanced" horizontal label="Resolution">
+            <b-select v-model="videoOptions.resolution" expanded>
+              <option v-for="resolution in resolutions" :key="resolution" :value="resolution">
+                {{ resolution }}
+              </option>
+            </b-select>
+          </b-field>
+          <b-field v-if="advancedStore.isAdvanced" horizontal label="Frame Rate">
+            <b-select v-model="videoOptions.frameRate" expanded>
+              <option v-for="rate in frameRates" :key="rate" :value="rate">{{ rate }} fps</option>
+            </b-select>
+          </b-field>
+          <b-field v-if="advancedStore.isAdvanced" horizontal>
+            <template #label>
+              Quality
+              <viewport-tooltip
+                wide
+                label="High keeps more of the background's detail, for files two to four times as large and a render about a quarter slower"
+              >
+                <b-icon size="is-small" icon="circle-question"></b-icon>
+              </viewport-tooltip>
+            </template>
+            <b-select
+              expanded
+              :model-value="videoOptions.quality"
+              @update:model-value="(v: string) => (videoOptions.quality = v as RenderQuality)"
+            >
+              <option v-for="(label, quality) in qualityLabels" :key="quality" :value="quality">
+                {{ label }}
+              </option>
+            </b-select>
+          </b-field>
+        </settings-section>
         <settings-section title="Title Screen" id="title-screen">
           <b-field horizontal>
             <template #label>
@@ -1931,6 +1939,12 @@ this is the narrow column, and at 3:5 twice as many of its labels wrap onto a se
   .settings-column :deep(.field-body) {
     flex-wrap: wrap;
     row-gap: 0.5rem;
+  }
+
+  /* With Bulma's padding, the count-in buttons don't fit on one line in a 1280px window.
+  Buttons grow to fill their line, so this is only a minimum. */
+  .settings-column :deep(.b-radio.button) {
+    padding-inline: 0.5em;
   }
 }
 

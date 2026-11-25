@@ -29,7 +29,7 @@ import ViewportTooltip from "@/components/ViewportTooltip.vue";
 import { slide } from "@/lib/slide";
 
 /**
- * A titled group of settings, collapsed until its header is clicked.
+ * A titled group of settings that a click on its header opens or collapses.
  */
 export default defineComponent({
   components: { ViewportTooltip },
@@ -37,12 +37,15 @@ export default defineComponent({
     title: { type: String, required: true },
     id: { type: String, required: true },
     tooltip: { type: String, default: "" },
+    initiallyOpen: { type: Boolean, default: false },
   },
   data() {
-    return { open: false };
+    return { open: this.initiallyOpen };
   },
   mounted() {
-    (this.$refs.body as HTMLElement).style.display = "none";
+    if (!this.open) {
+      (this.$refs.body as HTMLElement).style.display = "none";
+    }
   },
   watch: {
     open(open: boolean) {
