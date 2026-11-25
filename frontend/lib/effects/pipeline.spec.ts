@@ -17,6 +17,7 @@ import { activeEffects } from "./settings";
 vi.mock("./registry", async () => {
   const modules = await Promise.all([
     import("../../../plugins/bouncing-ball"),
+    import("../../../plugins/lyric-smoke"),
     import("../../../plugins/syllable-sparks"),
     import("../../../plugins/vocal-level"),
     import("../../../plugins/vocal-pulse"),
@@ -168,6 +169,21 @@ describe("compositorInput", () => {
       hasLeaving: false,
     });
     expect(sprites!.colors).toHaveLength(4 * probedLayout.document.scene.syllables.length);
+  });
+
+  it("includes the leaving lines when an effect replaces the fade-outs", () => {
+    const probedLayout = probed();
+    const smoke = activeEffects([
+      { id: "lyric-smoke", version: "1.0.0", enabled: true, options: {} },
+    ]);
+    const { sprites } = compositorInput(probedLayout, [...SWELL, ...smoke], {}, NEEDED)!;
+
+    expect(sprites).toEqual({
+      ...probedLayout.document.sprites(3),
+      scale: 2,
+      hasLeaving: true,
+    });
+    expect(sprites!.ass).not.toBe(probedLayout.document.sprites().ass);
   });
 
   it("leaves out the sprites of an outdated document", () => {

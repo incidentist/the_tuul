@@ -131,6 +131,8 @@ return sprites with an opacity of 0 for its syllables.
 The text shaders of effects with an `exitTime` run before those of the other effects, which then apply to the
 leaving lines too.
 
+[`plugins/lyric-smoke`](../plugins/lyric-smoke) is an example.
+
 ## Limits
 
 - `prepare` is stopped after 5 seconds, and `frame` after half a second.
