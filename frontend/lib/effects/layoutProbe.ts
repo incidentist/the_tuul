@@ -1,6 +1,6 @@
 // Measures where libass draws each syllable, by drawing each one in its own color.
 
-import { once } from "lodash-es";
+import { memoize } from "lodash-es";
 import { SUBTITLE_CANVAS } from "@/constants";
 import type { Scene } from "@/lib/scene";
 import { FontLibrary } from "@/lib/textWidth";
@@ -41,8 +41,9 @@ export interface LayoutProbeDocument {
   scene: Scene;
   // Indexed like the scene's syllables.
   syllables: ProbeSyllable[];
-  // The subtitles to draw sprites from, written on first use.
-  sprites: () => SpriteDocument;
+  // The subtitles to draw sprites from, written on first use of each exit time.
+  // Lines leave for `exitTime` seconds instead of fading out, unless it is 0.
+  sprites: (exitTime?: number) => SpriteDocument;
 }
 
 export function encodeIdColor(id: number): [number, number, number] {
@@ -157,7 +158,7 @@ export function createLayoutProbe(
   const reference = withoutOutlines(renderAssDocument(plain, fonts));
   const assTexts = styled.assTexts.map((text, i) => withIdColor(text, syllables[i]));
   const probe = withoutOutlines(renderAssDocument({ ...plain, assTexts }, fonts));
-  const sprites = once(() => spriteDocument(styled, fonts));
+  const sprites = memoize((exitTime = 0) => spriteDocument(styled, fonts, exitTime));
   return { probe, reference, scene, syllables, sprites };
 }
 

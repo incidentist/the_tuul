@@ -131,6 +131,7 @@ describe("the plugins", () => {
       expect(sandboxed.features).toEqual(effect.features ?? {});
       expect(sandboxed.shaders).toEqual(effect.shaders);
       expect(sandboxed.usesSprites).toBe(effect.usesSprites);
+      expect(sandboxed.exitTime).toBe(effect.exitTime);
       sandboxed.prepare(input);
       if (effect.instances) {
         const instances = readInstances(asJson(effect.instances(prepared)));

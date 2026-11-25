@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Circle } from "@/lib/effects";
-import { circleData } from "./passes";
+import { circleData, textShaderOrder } from "./passes";
 
 const circle = (change: Partial<Circle>): Circle => ({
   kind: "circle",
@@ -22,5 +22,11 @@ describe("circleData", () => {
 
   it("leaves out transparent circles", () => {
     expect(circleData([circle({ opacity: 0 })])).toHaveLength(0);
+  });
+});
+
+describe("textShaderOrder", () => {
+  it("starts with the effects that draw the leaving lines", () => {
+    expect(textShaderOrder([{}, { exitTime: 3 }, {}, { exitTime: 1 }])).toEqual([1, 3, 0, 2]);
   });
 });

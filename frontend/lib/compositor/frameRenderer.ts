@@ -2,13 +2,15 @@
 
 import { ASSRenderer } from "jassub/dist/worker/worker.js";
 import type { WebGL2Renderer } from "jassub/dist/worker/renderers/webgl2-renderer.js";
+import type { ASSImage } from "jassub/dist/worker/util.js";
 import type { Effect, FrameOutput, OptionSchema, OptionValues } from "@/lib/effects";
 import { EFFECTS } from "@/lib/effects/registry";
 import type { SandboxedEffect } from "@/lib/effects/sandbox/quickjsEffect";
 import type { BackgroundFit } from "@/lib/timing";
 import { CompositorEffect, CompositorInput, featureTable, syllableTable } from "./inputs";
-import { EffectPrograms, FrameInputs, Passes, Target } from "./passes";
+import { EffectPrograms, FrameInputs, Passes, Target, textShaderOrder } from "./passes";
 import type { MediaFrame } from "./protocol";
+import { decodeSpriteColor } from "./spriteColors";
 import { SpritePass } from "./spritePass";
 import { placements } from "./sprites";
 
@@ -68,6 +70,10 @@ export class FrameRenderer {
    */
   private targets: Record<"front" | "back" | "text" | "textBack" | "background", Target> | null =
     null;
+  /**
+   * The leaving lines. It is a single transparent pixel while the subtitles don't have them.
+   */
+  private leaving: { target: Target; width: number; height: number } | null = null;
   private input: CompositorInput | null = null;
   /**
    * The normal subtitles, drawn while no effect uses sprites.
@@ -355,6 +361,16 @@ export class FrameRenderer {
       this.gl.uniform2f(u_resolution, width, height);
       this.textTime = null;
     }
+    const leavingSize = this.input?.sprites?.hasLeaving ? this.size : { width: 1, height: 1 };
+    if (
+      !this.leaving ||
+      leavingSize.width !== this.leaving.width ||
+      leavingSize.height !== this.leaving.height
+    ) {
+      if (this.leaving) this.passes.deleteTarget(this.leaving.target);
+      const target = this.passes.createTarget(leavingSize.width, leavingSize.height);
+      this.leaving = { target, ...leavingSize };
+    }
     const enlarged = this.input?.sprites?.scale ?? 1;
     const textSize = { width: Math.round(width * enlarged), height: Math.round(height * enlarged) };
     if (textSize.width !== this.textSize.width || textSize.height !== this.textSize.height) {
@@ -398,7 +414,7 @@ export class FrameRenderer {
   }
 
   /**
-   * Draws the lyrics with each syllable where the effects place it.
+   * Draws the lyrics with each syllable where the effects place it, and the leaving lines apart.
    * libass draws every frame, so that the highlight and the fades match the normal subtitles.
    */
   private drawSprites(
@@ -407,20 +423,33 @@ export class FrameRenderer {
     { scene, layout, sprites }: CompositorInput,
     outputs: FrameOutput[],
   ) {
-    this.spritePass.draw(
-      this.renderer._wasm.rawRender(time, 1) ?? [],
-      // JASSUB's worker keeps its memory here. The buffer changes when the memory grows.
-      (self as unknown as { WASMMEMORY: WebAssembly.Memory }).WASMMEMORY.buffer,
-      sprites!.colors,
-      placements(
-        outputs.map((output) => output.sprites),
-        layout,
-      ),
-      scene.canvas,
-      this.textSize,
-      target,
-      this.size,
+    const images: ASSImage[] = this.renderer._wasm.rawRender(time, 1) ?? [];
+    const placed = placements(
+      outputs.map((output) => output.sprites),
+      layout,
     );
+    const isLeaving = ({ color }: ASSImage) => decodeSpriteColor(color >>> 8).leaving;
+    const draw = (drawn: ASSImage[], into: Target) =>
+      this.spritePass.draw(
+        drawn,
+        // JASSUB's worker keeps its memory here. The buffer changes when the memory grows.
+        (self as unknown as { WASMMEMORY: WebAssembly.Memory }).WASMMEMORY.buffer,
+        sprites!.colors,
+        placed,
+        scene.canvas,
+        this.textSize,
+        into,
+        this.size,
+      );
+    if (sprites!.hasLeaving) {
+      draw(
+        images.filter((image) => !isLeaving(image)),
+        target,
+      );
+      draw(images.filter(isLeaving), this.leaving!.target);
+    } else {
+      draw(images, target);
+    }
     this.textTime = null;
   }
 
@@ -453,6 +482,7 @@ export class FrameRenderer {
         scene: input.scene,
         background: background.texture,
         text: text.texture,
+        leaving: this.leaving!.target.texture,
       };
       const { canvas } = input.scene;
       const each = (draw: (running: RunningEffect, index: number) => void) =>
@@ -469,7 +499,8 @@ export class FrameRenderer {
       each((_, i) => passes.drawShapes(outputs[i].underlay ?? [], canvas, front, size));
       // The first text shader reads the picture that libass drew, which is kept for the next frame.
       let spare = [textBack, back];
-      each(({ programs }, i) => {
+      for (const i of textShaderOrder(this.effects.map(({ effect }) => effect))) {
+        const { programs } = this.effects[i];
         if (programs?.text) {
           const [target] = spare;
           const uniforms = outputs[i].uniforms ?? {};
@@ -477,7 +508,7 @@ export class FrameRenderer {
           spare = [...spare.slice(1), target];
           lyrics = target;
         }
-      });
+      }
       passes.drawCopy(lyrics.texture, front, size, true);
       each(({ programs }, i) => {
         passes.drawShapes(outputs[i].overlay ?? [], canvas, front, size);

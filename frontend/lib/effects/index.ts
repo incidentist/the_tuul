@@ -273,6 +273,11 @@ export interface Effect<
   features?: F;
   // Only the compositor can draw shaders.
   shaders?: EffectShaders;
+  // The longest time, in seconds, that the effect takes to make a line disappear.
+  // Lines then don't fade out. From when its fade-out would start, each line is in `u_leaving`
+  // for this long, and the effect's shaders have to draw it.
+  // Unset for an effect that keeps the fade-outs. Only the compositor can draw leaving lines.
+  exitTime?: number;
   // True for an effect that returns sprites, even if they only tint.
   // Only the compositor can draw them.
   // Unset for an effect that doesn't change the lyrics themselves.

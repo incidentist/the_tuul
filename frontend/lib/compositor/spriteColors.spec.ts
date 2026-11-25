@@ -4,16 +4,18 @@ import { decodeSpriteColor, encodeSpriteColor, SPRITE_PARTS } from "./spriteColo
 describe("sprite colors", () => {
   it("encode every part of every syllable, up to the last", () => {
     const seen = new Set<number>();
-    for (const syllable of [0, 1, 255, 256, 65_535, 2 ** 22 - 2]) {
+    for (const syllable of [0, 1, 255, 256, 65_535, 2 ** 21 - 2]) {
       SPRITE_PARTS.forEach((_, part) => {
-        const color = encodeSpriteColor(syllable, part);
-        expect(color).toBeGreaterThan(0);
-        expect(color).toBeLessThanOrEqual(0xffffff);
-        expect(decodeSpriteColor(color)).toEqual({ syllable, part });
-        seen.add(color);
+        for (const leaving of [false, true]) {
+          const color = encodeSpriteColor(syllable, part, leaving);
+          expect(color).toBeGreaterThan(0);
+          expect(color).toBeLessThanOrEqual(0xffffff);
+          expect(decodeSpriteColor(color)).toEqual({ syllable, part, leaving });
+          seen.add(color);
+        }
       });
     }
-    expect(seen.size).toBe(6 * SPRITE_PARTS.length);
+    expect(seen.size).toBe(6 * SPRITE_PARTS.length * 2);
   });
 
   it("are never black", () => {

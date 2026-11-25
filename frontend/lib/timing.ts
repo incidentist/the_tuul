@@ -1392,6 +1392,7 @@ function lineEvents(
   actor: string,
   sweep: boolean,
   highlight?: Highlight,
+  layer = LYRICS_LAYER,
 ): string[] {
   const screen = scene.screens[line.screen];
   const first = line.rows[0]?.syllables[0];
@@ -1430,7 +1431,7 @@ function lineEvents(
         : spaces[row] +
           syllables.map((s) => (s.colors ? `{${colorTags(s.colors)}}` : "") + s.text).join(""));
     const event: Record<(typeof EVENT_FIELDS)[number], string | number> = {
-      Layer: LYRICS_LAYER,
+      Layer: layer,
       Start: floatToTimecode(line.shownFrom),
       End: floatToTimecode(line.shownUntil),
       Style: style,
@@ -1453,6 +1454,43 @@ export function screenStyle(
   return kind === "title" && titleStyle ? titleStyle : styles[voice];
 }
 
+/**
+ * Get a voice's name for the actor field.
+ * The field ends at a comma, and an import reads the voice back from it.
+ */
+function actorName(scene: Scene, voice: number): string {
+  return scene.voices[voice].name.replace(/,/g, " ").trim() || "Singer";
+}
+
+/**
+ * Write the events of every line without a sweep, each line on a layer of its own.
+ * Lines shown at the same height would otherwise push each other away.
+ */
+export function stillAssEvents(
+  styled: StyledScene,
+  fonts: FontLibrary,
+  firstLayer: number,
+): string {
+  const { scene } = styled;
+  return scene.lines
+    .map((line, i) => {
+      const { styleName, displayParams, options } = screenStyle(styled, line.screen);
+      const fontName = displayParams.Fontname as string;
+      const events = lineEvents(
+        styled,
+        line,
+        styleName,
+        shadowTags(options),
+        actorName(scene, line.voice),
+        false,
+        undefined,
+        firstLayer + i,
+      );
+      return withFallbackFonts(events.join("\n") + "\n", fontName, fonts.covered(fontName));
+    })
+    .join("");
+}
+
 export function screenAssEvents(
   styled: StyledScene,
   screen: number,
@@ -1461,8 +1499,7 @@ export function screenAssEvents(
   const { scene } = styled;
   const { kind, voice } = scene.screens[screen];
   const { styleName, displayParams, options } = screenStyle(styled, screen);
-  // The actor field ends at a comma, and an import reads the voice back from it.
-  const actor = scene.voices[voice].name.replace(/,/g, " ").trim() || "Singer";
+  const actor = actorName(scene, voice);
   // A sweep tells singers to sing, so the title is drawn without one.
   const sweep = kind !== "title";
   const colorTag = (key: string) => `&H${String(displayParams[key]).slice(-6)}&`;

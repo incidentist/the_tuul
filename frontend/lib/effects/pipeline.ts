@@ -173,11 +173,15 @@ export function compositorInput(
     return null;
   }
   const { scene } = document;
-  const usesSprites = effects.some(({ effect }) => effect.usesSprites);
+  const exitTime = Math.max(0, ...effects.map(({ effect }) => effect.exitTime ?? 0));
+  const usesSprites = exitTime > 0 || effects.some(({ effect }) => effect.usesSprites);
   return {
     scene,
     layout: { boxes: probe.boxes },
-    sprites: isProbeCurrent && usesSprites ? { ...document.sprites(), scale: TEXT_SCALE } : null,
+    sprites:
+      isProbeCurrent && usesSprites
+        ? { ...document.sprites(exitTime), scale: TEXT_SCALE, hasLeaving: exitTime > 0 }
+        : null,
     effects: effects.map(({ effect, options }) => ({
       id: effect.id,
       options,

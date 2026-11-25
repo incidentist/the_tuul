@@ -77,6 +77,75 @@ describe("spriteDocument", () => {
     });
   });
 
+  describe("with an exit time", () => {
+    const EXIT_TIME = 2;
+    const seconds = (time: string) =>
+      time.split(":").reduce((sum, part) => sum * 60 + Number(part), 0);
+
+    /**
+     * Get the normal events and the leaving ones, in the same order.
+     */
+    function exitEvents(options: KaraokeOptions) {
+      const { scene, sprites } = documents(options);
+      const events = [
+        ...sprites(EXIT_TIME).ass.matchAll(
+          /^Dialogue: (\d+),([^,]+),([^,]+),(?:[^,]*,){4}(\d*),[^,]*,(.*)$/gm,
+        ),
+      ].map(([, layer, start, end, top, text]) => ({
+        layer: Number(layer),
+        start: seconds(start),
+        end: seconds(end),
+        top,
+        text,
+      }));
+      return {
+        scene,
+        shown: events.filter(({ layer }) => layer === 0),
+        leaving: events.filter(({ layer }) => layer > 0),
+      };
+    }
+
+    it("draws each line again from when its fade-out would start, for the exit time", () => {
+      const { scene, shown, leaving } = exitEvents(OPTIONS);
+
+      expect(scene.lines.some(({ fadeOut }) => fadeOut > 0)).toBe(true);
+      expect(leaving).toHaveLength(shown.length);
+      shown.forEach((event, i) => {
+        expect(leaving[i].start).toBe(event.end);
+        expect(leaving[i].end).toBeCloseTo(event.end + EXIT_TIME, 1);
+        expect(leaving[i].top).toBe(event.top);
+        expect(event.text).not.toMatch(/\\fad\(\d+,[1-9]/);
+        expect(leaving[i].text).not.toMatch(/\\fad|\\k/);
+      });
+    });
+
+    it("gives each leaving line a layer of its own", () => {
+      const { scene, leaving } = exitEvents(OPTIONS);
+
+      expect(new Set(leaving.map(({ layer }) => layer)).size).toBe(scene.lines.length);
+    });
+
+    it("draws the leaving lines in the colors that they had", () => {
+      const colorOf = (options: KaraokeOptions, kind: string) => {
+        const { scene, leaving } = exitEvents(options);
+        const syllable = scene.syllables.findIndex((s) => s.kind === kind);
+        const primary = (part: number) => {
+          const id = encodeSpriteColor(syllable, part, true);
+          const [red, green, blue] = [16, 8, 0].map((shift) =>
+            ((id >> shift) & 0xff).toString(16).padStart(2, "0").toUpperCase(),
+          );
+          return `\\1c&H${blue}${green}${red}&`;
+        };
+        const ass = leaving.map(({ text }) => text).join("\n");
+        return SPRITE_PARTS.filter((_, part) => ass.includes(primary(part)));
+      };
+
+      expect(colorOf(OPTIONS, "sung")).toEqual(["sung"]);
+      expect(colorOf(OPTIONS, "title")).toEqual(["sung"]);
+      expect(colorOf({ ...OPTIONS, highlightMode: "none" }, "sung")).toEqual(["unsung"]);
+    });
+  });
+
   it("lists the original colors, including the title's", () => {
     const { scene, sprites } = documents({
       ...OPTIONS,

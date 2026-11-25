@@ -33,14 +33,17 @@ const FRAME_DEADLINE_MS = 500;
 // The prepared data stays in the sandbox, so that only each frame's output has to be copied out.
 const BRIDGE = `globalThis.__bridge = {
   meta() {
-    const { id, version, name, description, options, features, shaders, usesSprites, ...rest } =
-      plugin.default;
+    const {
+      id, version, name, description, options, features, shaders, usesSprites, exitTime, ...rest
+    } = plugin.default;
     const calls = ["prepare", "frame", "keyTimes", "instances"].filter(
       (call) => typeof rest[call] === "function",
     );
     return JSON.stringify({
       calls,
-      manifest: { id, version, name, description, options, features, shaders, usesSprites },
+      manifest: {
+        id, version, name, description, options, features, shaders, usesSprites, exitTime,
+      },
     });
   },
   prepare(input) {

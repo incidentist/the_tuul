@@ -104,6 +104,9 @@ Times are in seconds of the video. Lengths are in script units, on a canvas of 5
 - `overlay` has a `vertex` and a `fragment` shader. They draw one quad for each instance returned by
   `instances(prepared)`.
 
+`background`, `text` and `final` can also read `u_leaving`, which has the lines that are leaving (see
+_Replacing the fade-outs_).
+
 Every shader can use `u_time`, `u_songTime`, `u_resolution`, `u_canvas`, `feature_<name>(t, channel)`,
 `syllableBox(i)`, `syllableTimes(i)` and `syllablePlace(i)`.
 
@@ -111,6 +114,22 @@ Every shader can use `u_time`, `u_songTime`, `u_resolution`, `u_canvas`, `featur
 [`plugins/background-pulse`](../plugins/background-pulse) are examples.
 
 Code from Shadertoy is licensed under CC BY-NC-SA unless its author says otherwise.
+
+## Replacing the fade-outs
+
+A line fades out in 0.15 seconds at most, and nothing draws it after that. An effect that needs more time
+sets `exitTime`, the longest time in seconds that it takes to make a line disappear, up to 5.
+
+Lines then don't fade out. When a line's fade-out would start, the line moves from `u_text` to `u_leaving`,
+where it stays for `exitTime`, as it looked at that moment. The effect's shaders have to draw it from there.
+In the scene, that moment is `shownUntil - fadeOut`.
+
+The next line often appears at the same height while a line is leaving, so a `text` shader should draw
+`u_leaving` under its input. Two leaving lines can also be at the same height. To hide the one that is gone,
+return sprites with an opacity of 0 for its syllables.
+
+The text shaders of effects with an `exitTime` run before those of the other effects, which then apply to the
+leaving lines too.
 
 ## Limits
 

@@ -19,7 +19,7 @@ export interface Target {
 }
 
 // JASSUB's renderer binds a texture array to unit 0, so the compositor doesn't use it.
-const UNIT = { input: 1, background: 2, text: 3, syllables: 4, features: 5 };
+const UNIT = { input: 1, background: 2, text: 3, leaving: 4, syllables: 5, features: 6 };
 
 const FULLSCREEN_VERTEX = `#version 300 es
 out vec2 v_uv;
@@ -157,6 +157,16 @@ export function circleData(shapes: Shape[]): Float32Array<ArrayBuffer> {
   return data;
 }
 
+/**
+ * List the indices of the effects in the order that their text shaders run.
+ * The effects that draw the leaving lines come first, so that the others apply to those lines too.
+ */
+export function textShaderOrder(effects: { exitTime?: number }[]): number[] {
+  const indices = effects.map((_, i) => i);
+  const drawsLeaving = (i: number) => effects[i].exitTime !== undefined;
+  return [...indices.filter(drawsLeaving), ...indices.filter((i) => !drawsLeaving(i))];
+}
+
 // A linked program. It caches the locations of its uniforms.
 export class Program {
   readonly program: WebGLProgram;
@@ -233,6 +243,7 @@ export interface FrameInputs {
   height: number;
   background: WebGLTexture;
   text: WebGLTexture;
+  leaving: WebGLTexture;
 }
 
 export class Passes {
@@ -545,6 +556,8 @@ export class Passes {
     program.setSampler("u_background", UNIT.background);
     this.bindTexture(UNIT.text, frame.text);
     program.setSampler("u_text", UNIT.text);
+    this.bindTexture(UNIT.leaving, frame.leaving);
+    program.setSampler("u_leaving", UNIT.leaving);
     this.bindTexture(UNIT.syllables, this.syllables ?? this.emptyTexture);
     program.setSampler("u_syllables", UNIT.syllables);
     gl.uniform1i(program.location("u_syllableCount"), this.syllableCount);

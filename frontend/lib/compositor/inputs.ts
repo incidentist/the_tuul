@@ -18,6 +18,9 @@ export interface SpriteSheet {
   colors: number[];
   // How many times larger than the frame libass draws the text.
   scale: number;
+  // True when the subtitles have the leaving lines, which go in `u_leaving`.
+  // False when lines fade out.
+  hasLeaving: boolean;
 }
 
 export interface CompositorInput {
@@ -134,6 +137,7 @@ export const FULLSCREEN_HEADER = `
 uniform sampler2D u_input;
 uniform sampler2D u_background;
 uniform sampler2D u_text;
+uniform sampler2D u_leaving;
 in vec2 v_uv;
 out vec4 fragColor;
 vec2 scriptPosition() { return vec2(v_uv.x, 1.0 - v_uv.y) * u_canvas; }

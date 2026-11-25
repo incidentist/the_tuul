@@ -18,6 +18,7 @@ const MANIFEST = {
   },
   shaders: { text: "void main() {}", overlay: { vertex: "a", fragment: "b" } },
   usesSprites: true,
+  exitTime: 1.5,
 };
 
 /**
@@ -54,6 +55,9 @@ describe("readManifest", () => {
   });
 
   it.each([
+    ["exitTime", 0],
+    ["exitTime", 6],
+    ["exitTime", "1"],
     ["id", ""],
     ["id", "My Glow"],
     ["id", "../glow"],

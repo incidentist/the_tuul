@@ -24,6 +24,7 @@ export interface PluginManifest {
   features: FeatureRequests;
   shaders?: EffectShaders;
   usesSprites?: boolean;
+  exitTime?: number;
 }
 
 export const PLUGIN_ID = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
@@ -33,7 +34,15 @@ const NAME = /^[a-zA-Z][a-zA-Z0-9]{0,39}$/;
 
 const COLOR = /^#[0-9a-f]{6}$/i;
 
-const LIMITS = { options: 30, choices: 50, features: 8, shader: 100_000, title: 60, text: 300 };
+const LIMITS = {
+  options: 30,
+  choices: 50,
+  features: 8,
+  shader: 100_000,
+  title: 60,
+  text: 300,
+  exitTime: 5,
+};
 
 function fail(path: string, expected: string): never {
   throw new PluginError(`The plugin's ${path} should be ${expected}.`);
@@ -183,6 +192,16 @@ function readShaders(raw: unknown): EffectShaders | undefined {
   return shaders;
 }
 
+function readExitTime(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null) {
+    return undefined;
+  }
+  const seconds = readNumber(raw, "exitTime");
+  return seconds > 0 && seconds <= LIMITS.exitTime
+    ? seconds
+    : fail("exitTime", `above 0 and at most ${LIMITS.exitTime} seconds`);
+}
+
 /**
  * Read the manifest, or throw a PluginError that says what is wrong with it.
  */
@@ -195,6 +214,7 @@ export function readManifest(raw: unknown): PluginManifest {
     return fail("version", 'three numbers joined by dots, like "1.0.0"');
   }
   const shaders = readShaders(fields.shaders);
+  const exitTime = readExitTime(fields.exitTime);
   return {
     id: checkNotInherited(fields.id, "id"),
     version: fields.version,
@@ -209,5 +229,6 @@ export function readManifest(raw: unknown): PluginManifest {
     features: readFeatures(fields.features),
     ...(shaders && { shaders }),
     ...(fields.usesSprites === true && { usesSprites: true }),
+    ...(exitTime !== undefined && { exitTime }),
   };
 }

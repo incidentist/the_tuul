@@ -162,7 +162,11 @@ describe("compositorInput", () => {
     const probedLayout = probed();
     const { sprites } = compositorInput(probedLayout, SWELL, {}, NEEDED)!;
 
-    expect(sprites).toEqual({ ...probedLayout.document.sprites(), scale: 2 });
+    expect(sprites).toEqual({
+      ...probedLayout.document.sprites(),
+      scale: 2,
+      hasLeaving: false,
+    });
     expect(sprites!.colors).toHaveLength(4 * probedLayout.document.scene.syllables.length);
   });
 
