@@ -237,6 +237,15 @@ export default defineComponent({
       }
       this.subtitleDisplayRef()?.setPlayhead(playhead);
     },
+    /**
+     * Pause the preview on the frame at `time`.
+     */
+    pauseAt(time: number) {
+      this.view.restartPending = false;
+      const audio = this.playerRef()?.audioPlayer as HTMLAudioElement | undefined;
+      audio?.pause();
+      this.setPlayhead(time);
+    },
     async updateAudio(source: Blob, silence: number) {
       const request = ++this.view.audioRequest;
       let audioData = source;

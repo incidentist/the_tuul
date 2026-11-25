@@ -598,8 +598,16 @@
             :override="videoOptions.titleStyle"
             :base="titleBase"
             :with-secondary="false"
-            @set="settingsStore.setTitleStyleField"
-            @clear="settingsStore.clearTitleStyle()"
+            @set="
+              (field, value) => {
+                settingsStore.setTitleStyleField(field, value);
+                showTitleInPreview();
+              }
+            "
+            @clear="
+              settingsStore.clearTitleStyle();
+              showTitleInPreview();
+            "
           />
           <style-override-row
             v-if="videoOptions.addTitleScreen && videoOptions.showTitle"
@@ -608,8 +616,16 @@
             :override="videoOptions.artistStyle"
             :base="artistBase"
             :with-secondary="false"
-            @set="settingsStore.setArtistStyleField"
-            @clear="settingsStore.clearArtistStyle()"
+            @set="
+              (field, value) => {
+                settingsStore.setArtistStyleField(field, value);
+                showTitleInPreview();
+              }
+            "
+            @clear="
+              settingsStore.clearArtistStyle();
+              showTitleInPreview();
+            "
           />
         </settings-section>
         <template v-if="advancedStore.isAdvanced">
@@ -658,6 +674,7 @@
         </b-field>
         <video-preview
           v-if="songFile"
+          ref="preview"
           :song-file="songFile"
           :backing-track="previewBacking ?? undefined"
           :preview-track="previewBacking ? 'backing' : 'full'"
@@ -905,6 +922,9 @@ import { usePluginsStore } from "@/stores/plugins";
 
 // The rest of the bar is the zip, which carries the source song and both separated tracks.
 const RENDER_SHARE = 0.95;
+
+// In seconds. The preview shows this frame while the title or the artist is styled.
+const TITLE_PREVIEW_TIME = 1;
 
 type VideoAudio = Pick<CreateVideoOptions, "backing" | "mainTrack" | "alternateTracks">;
 
@@ -1339,6 +1359,17 @@ export default defineComponent({
     },
   },
   methods: {
+    /**
+     * Pauses the preview where it shows the title and artist, if the video shows them.
+     */
+    showTitleInPreview() {
+      const { titleFrameTime } = this.timingsStore;
+      if (titleFrameTime !== null) {
+        // A short title screen may end before TITLE_PREVIEW_TIME.
+        const time = Math.min(TITLE_PREVIEW_TIME, titleFrameTime);
+        (this.$refs.preview as InstanceType<typeof VideoPreview> | undefined)?.pauseAt(time);
+      }
+    },
     /**
      * Continues without the compositor, and shows the error on the cards of the plugins at fault.
      * When they aren't known, every plugin's card shows the error.
