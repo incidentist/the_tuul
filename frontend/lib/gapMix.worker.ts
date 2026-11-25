@@ -1,9 +1,9 @@
 // Mixes the restored backing track off the main thread. Workers can't decode audio, so the page
 // decodes each pair and sends its channels here once.
 
-import bufferToWav from "audiobuffer-to-wav";
 import { gapDifference, gapGain, mixGaps } from "./gapRestore";
 import type { GapMixRequest, GapMixResponse } from "./gapMix";
+import { wavBlob } from "./wav";
 
 interface Pair {
   sampleRate: number;
@@ -44,13 +44,7 @@ function handle(request: GapMixRequest): GapMixResponse["result"] {
     balance,
     atBackingLevel,
   });
-  const wav = bufferToWav({
-    numberOfChannels: mixed.length,
-    sampleRate,
-    length: mixed[0].length,
-    getChannelData: (c: number) => mixed[c],
-  } as AudioBuffer);
-  return new Blob([wav], { type: "audio/wav" });
+  return wavBlob(mixed, sampleRate);
 }
 
 self.onmessage = ({ data }: MessageEvent<GapMixRequest>) => {

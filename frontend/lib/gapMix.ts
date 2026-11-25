@@ -6,7 +6,7 @@ import { startModuleWorker } from "./moduleWorker";
 import workerUrl from "./gapMix.worker.ts?worker&url";
 
 // The separator writes its stems at this rate, so the backing track is decoded without resampling.
-const SAMPLE_RATE = 44100;
+export const SAMPLE_RATE = 44100;
 
 type GapMixPayload =
   | {
@@ -93,7 +93,7 @@ function request(payload: GapMixPayload): Promise<GapMixResponse["result"]> {
   return result;
 }
 
-async function decodeChannels(blob: Blob): Promise<Float32Array[]> {
+export async function decodeChannels(blob: Blob): Promise<Float32Array[]> {
   const context = new OfflineAudioContext(1, 1, SAMPLE_RATE);
   const buffer = await context.decodeAudioData(await blob.arrayBuffer());
   return Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c));
