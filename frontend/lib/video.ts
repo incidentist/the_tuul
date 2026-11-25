@@ -83,6 +83,8 @@ const FILTER_THREADS = ["-filter_complex_threads", "1"];
 // Against the default medium, this renders about 3.5 times faster in the browser,
 // with files of the same size and nearly the same quality.
 const VIDEO_ENCODER = ["-c:v", "libx264", "-preset", "veryfast"];
+// At FFmpeg's default of 128k, the encoding pushes limited peaks past full scale.
+const MAIN_AUDIO_BITRATE = ["-b:a", "256k"];
 // A slower preset barely improves on veryfast at the same CRF, so only the CRF changes.
 const QUALITY_CRF: Record<RenderQuality, number> = { standard: 23, high: 18 };
 
@@ -246,6 +248,7 @@ export function getPictureMuxParams({
     "copy",
     // Browsers don't write the color space into VP9, and players would have to guess it.
     ...(codec === "vp9" ? ["-bsf:v", "vp9_metadata=color_space=bt709:color_range=tv"] : []),
+    ...MAIN_AUDIO_BITRATE,
     "-threads",
     "1",
     ...ffmpegMetadataArgs(metadata),
@@ -301,6 +304,7 @@ export function getFfmpegParams({
     ...VIDEO_ENCODER,
     "-crf",
     String(QUALITY_CRF[quality]),
+    ...MAIN_AUDIO_BITRATE,
     "-threads",
     "3",
     ...ffmpegMetadataArgs(metadata),

@@ -205,6 +205,10 @@ describe("getFfmpegParams", () => {
     expect(valueOf(args, "-crf")).toBe("23");
   });
 
+  it("encodes the sound at 256k", () => {
+    expect(valueOf(params(), "-b:a")).toBe("256k");
+  });
+
   it("lowers the CRF for the high quality, on the same preset", () => {
     const args = params({ quality: "high" });
 
@@ -259,6 +263,7 @@ describe("getPictureMuxParams", () => {
     expect(valueOf(args, "-c:v")).toBe("copy");
     expect(valueOf(args, "-filter_complex")).toBe("[1:a]adelay=delays=4000:all=1[aout]");
     expect(valueOf(args, "-t")).toBe("30.000");
+    expect(valueOf(args, "-b:a")).toBe("256k");
     expect(args).not.toContain("-bsf:v");
   });
 
