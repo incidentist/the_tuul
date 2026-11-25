@@ -132,6 +132,20 @@ describe("wrapScreens", () => {
     expect(line.rowCount).toBe(2);
   });
 
+  test.each([
+    ["a non-breaking space", "\u00a0"],
+    ["a narrow non-breaking space", "\u202f"],
+    ["a figure space", "\u2007"],
+  ])("doesn't break at %s", (_, space) => {
+    // The row breaks between these two words when an ordinary space separates them.
+    const line = new LyricsLine([
+      new LyricSegment(TWELVE_WORDS.replace("dark hill", `dark${space}hill`), 0, 12),
+    ]);
+    wrapped([line]);
+    expect(line.rowCount).toBe(2);
+    expect(rowTexts(line).filter((row) => row.includes(`dark${space}hill`))).toHaveLength(1);
+  });
+
   test("measures the title in the title's style", () => {
     const title = new LyricsLine([new LyricSegment("A rather longer title of some length", 0, 2)]);
     wrapped([title], "title");

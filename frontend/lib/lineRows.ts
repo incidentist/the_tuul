@@ -9,6 +9,7 @@ import { Boundary, chooseRows, Piece } from "./lineWrap";
 import { FontLibrary } from "./textWidth";
 import { KaraokeOptions, LyricSegment, LyricsLine, LyricsScreen } from "./timing";
 import { outlineDrawn, shadowDrawn } from "./voiceStyle";
+import { BREAKING_SPACE } from "./whitespace";
 
 const CJK = new RegExp(`^${CJK_CHAR}$`, "u");
 // CJK punctuation and small kana don't start a row, and opening brackets don't end one.
@@ -199,7 +200,7 @@ function draftsOf(segments: LyricSegment[]): Draft[] {
       const current = drafts[drafts.length - 1];
       const at = offset;
       offset += char.length;
-      if (/\s/.test(char)) {
+      if (BREAKING_SPACE.test(char)) {
         if (current?.segment === segment) {
           current.to = offset;
         } else {
