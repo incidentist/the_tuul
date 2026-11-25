@@ -83,6 +83,19 @@ describe("Lyrics lookup store", () => {
     expect(lookup.status).toEqual({ kind: "found", match: MATCH });
   });
 
+  it("looks up names with ordinary spaces in place of non-breaking ones", async () => {
+    const { lookup, media } = setUp();
+    media.songTitle = "Glim\u00a0Tovar";
+    media.songArtist = "The\u202fWendels";
+
+    await lookup.lookUp();
+
+    expect(fetchLyrics).toHaveBeenCalledWith(
+      { title: "Glim Tovar", artist: "The Wendels", duration: 200.4 },
+      expect.any(AbortSignal),
+    );
+  });
+
   it("requests nothing when no provider is configured", async () => {
     const { lookup } = setUp({ provider: null });
 

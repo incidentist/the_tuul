@@ -3,6 +3,7 @@ import {
   classifyProjectFolder,
   projectBackgroundEntryName,
   projectSongEntryName,
+  projectVideoEntryName,
   trackEntries,
   trackEntryName,
 } from "./projectFolder";
@@ -282,6 +283,19 @@ describe("projectSongEntryName", () => {
     expect(projectSongEntryName("Bohemian Rhapsody.mp3")).toBe("song.mp3");
     expect(projectSongEntryName("audio.mp4")).toBe("song.mp4");
     expect(projectSongEntryName("audio")).toBe("song");
+  });
+});
+
+describe("projectVideoEntryName", () => {
+  test("names the video after the song, with ordinary spaces", () => {
+    expect(projectVideoEntryName("The\u00a0Wendels", "Glim\u202fTovar", "mp4")).toBe(
+      "The Wendels - Glim Tovar [karaoke].mp4",
+    );
+  });
+
+  test("leaves the song out when its artist or title is missing", () => {
+    expect(projectVideoEntryName(null, "Glim Tovar", "mkv")).toBe("karaoke.mkv");
+    expect(projectVideoEntryName("The Wendels", "", "mkv")).toBe("karaoke.mkv");
   });
 });
 

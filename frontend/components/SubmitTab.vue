@@ -845,6 +845,7 @@ import {
   TITLE_FRAME_ENTRY_NAME,
   projectBackgroundEntryName,
   projectSongEntryName,
+  projectVideoEntryName,
   trackEntries,
 } from "@/lib/projectFolder";
 import {
@@ -1242,11 +1243,8 @@ export default defineComponent({
       return `${this.videoFileName}.zip`;
     },
     videoFileName(): string {
-      const extension = this.videoOptions.outputFormat;
-      if (this.mediaStore.songArtist && this.mediaStore.songTitle) {
-        return `${this.mediaStore.songArtist} - ${this.mediaStore.songTitle} [karaoke].${extension}`;
-      }
-      return `karaoke.${extension}`;
+      const { songArtist, songTitle } = this.mediaStore;
+      return projectVideoEntryName(songArtist, songTitle, this.videoOptions.outputFormat);
     },
     timings() {
       return this.timingsStore.rawTimings;
