@@ -141,12 +141,14 @@ const VIDEO_OPTIONS_OUTSIDE_SUBTITLES = [
 // The video options that shape the subtitles without always showing in them:
 // a count-in, a staggered line or an instrumental screen only appears where a gap earns one,
 // the top margin only counts when the lyrics are aligned to the top,
+// the title separator only appears between a title and an artist,
 // and a sweep by word reads back like a sweep by syllable.
 // The ASS import keeps them only where they reproduce the file.
 export const SUBTITLE_HINT_OPTIONS = [
   "addTitleScreen",
   "titleScreenDuration",
   "showTitle",
+  "titleSeparatorThickness",
   "countInMode",
   "dynamicCountIns",
   "countInText",
@@ -272,6 +274,7 @@ const KNOWN_VIDEO_OPTIONS = [
   ...GAP_SECONDS_OPTIONS,
   ...SHADOW_OFFSET_OPTIONS,
   ...STYLE_OPTIONS,
+  "titleSeparatorThickness",
   "gapPreRoll",
   "gapLevelBalance",
   "outlineWidth",
@@ -629,6 +632,14 @@ function parseVideoOptions(raw: unknown, warnings: string[]): Partial<VideoSetti
     const value = readPositiveNumber(raw[key], `videoOptions.${key}`, warnings);
     if (value !== undefined) options[key] = value;
   }
+
+  const separator = readNumberBetween(
+    raw.titleSeparatorThickness,
+    "videoOptions.titleSeparatorThickness",
+    warnings,
+    0,
+  );
+  if (separator !== undefined) options.titleSeparatorThickness = separator;
 
   const outlineWidth = readOutlineWidth(raw.outlineWidth, "videoOptions.outlineWidth", warnings);
   if (outlineWidth !== undefined) options.outlineWidth = outlineWidth;

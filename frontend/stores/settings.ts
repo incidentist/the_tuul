@@ -181,6 +181,8 @@ export type VideoSettings = {
   addTitleScreen: boolean;
   titleScreenDuration: number;
   showTitle: boolean;
+  // Zero turns the separator off.
+  titleSeparatorThickness: number;
   // The fields left out take the lyrics' own.
   titleStyle: VoiceStyleOverride;
   // The fields left out take the title's own.
@@ -249,6 +251,7 @@ const DEFAULT_SETTINGS: VideoSettings = {
   addTitleScreen: true,
   titleScreenDuration: TITLE_SCREEN_DURATION,
   showTitle: true,
+  titleSeparatorThickness: 0,
   titleStyle: { fontSize: 45, outline: DEFAULT_SECONDARY_COLOR, outlineWidth: 1 },
   artistStyle: {},
   countInMode: DEFAULT_COUNT_IN_MODE,

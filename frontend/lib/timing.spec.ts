@@ -738,6 +738,97 @@ describe("the artist style", () => {
   });
 });
 
+describe("the title separator", () => {
+  const render = (
+    overrides: Partial<KaraokeOptions>,
+    title = "Pale Moon",
+    artist = "The Placeholders",
+  ) =>
+    createAssFile(fromEvents(testLyrics, shortIntroTestEvents), 60, title, artist, {
+      ...DEFAULT_OPTIONS,
+      instrumentalThreshold: 0,
+      ...overrides,
+    });
+  const events = (file: string) =>
+    (file.match(/^Dialogue: .*$/gm) ?? []).map((line) => {
+      const fields = line.replace("Dialogue: ", "").split(",");
+      const [, start, end, style] = fields;
+      const top = Number(fields[7]);
+      return { start, end, style, top, text: fields.slice(9).join(",") };
+    });
+
+  it("is left out by default", () => {
+    expect(render({})).toBe(render({ titleSeparatorThickness: 0 }));
+    expect(render({})).not.toContain("\\p1}m 0 0 l 384");
+  });
+
+  it("is drawn between the title and the artist, in the title's style and for as long", () => {
+    const [title, separator, artist] = events(
+      render({
+        titleSeparatorThickness: 2.5,
+        titleStyle: { fontSize: 40, shadowX: 1 },
+        artistStyle: { fontSize: 20 },
+      }),
+    );
+
+    expect(title.text).toContain("Pale Moon");
+    expect(artist.text).toContain("The Placeholders");
+    expect(separator.text).toContain("{\\p1}m 0 0 l 384 0 384 2.5 0 2.5{\\p0}");
+    expect(separator.text).toContain("{\\xshad1\\yshad0}");
+    expect(separator.text).not.toContain("\\k");
+    expect({ ...separator, top: title.top, text: title.text }).toEqual(title);
+  });
+
+  it("moves the title and the artist apart, and stays centered with them", () => {
+    const fonts = { titleStyle: { fontSize: 40 }, artistStyle: { fontSize: 20 } };
+    const [plainTitle, plainArtist] = events(render(fonts));
+    const [title, separator, artist] = events(render({ ...fonts, titleSeparatorThickness: 2 }));
+
+    // The room is a twentieth of the title's font size, and the thickness.
+    expect([title.top, artist.top]).toEqual([plainTitle.top - 2, plainArtist.top + 2]);
+    // The title's baseline is at 133.4, and the artist's capitals are at 168.6.
+    expect([title.top, separator.top, artist.top]).toEqual([101, 150, 165]);
+  });
+
+  it("keeps the same space around a thicker line", () => {
+    const spaces = (titleSeparatorThickness: number) => {
+      const [title, separator, artist] = events(render({ titleSeparatorThickness }));
+      return [separator.top - title.top, artist.top - separator.top - titleSeparatorThickness];
+    };
+
+    expect(spaces(12)).toEqual(spaces(2));
+  });
+
+  it("is drawn below every row of a long title", () => {
+    const [first, second, separator, artist] = events(
+      render(
+        { titleSeparatorThickness: 2, titleStyle: { fontSize: 40 } },
+        "A title too long for a single row of the title screen",
+      ),
+    );
+
+    expect(second.text).toContain("title screen");
+    expect(first.top).toBeLessThan(second.top);
+    expect(separator.top).toBeGreaterThan(second.top + 40);
+    expect(separator.top).toBeLessThan(artist.top);
+  });
+
+  it.each([
+    ["", "The Placeholders"],
+    ["Pale Moon", " "],
+  ])("needs both names (%j and %j)", (title, artist) => {
+    const separated = render({ titleSeparatorThickness: 2 }, title, artist);
+
+    expect(separated).toBe(render({}, title, artist));
+  });
+
+  it("is left out with the title", () => {
+    const hidden = { showTitle: false };
+
+    expect(render({ ...hidden, titleSeparatorThickness: 2 })).toBe(render(hidden));
+  });
+});
+
 test("addCountIn", () => {
   const songDuration = 60.0;
   const lyrics = "That was a long intro\nToo bad nothing rhymes with intro";

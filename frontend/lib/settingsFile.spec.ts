@@ -121,6 +121,13 @@ describe("parseSettingsYaml", () => {
     expect(anna?.shadow?.toString()).toBe("#fedcba");
   });
 
+  test("skips a negative title separator thickness", () => {
+    const parsed = parseSettingsYaml("videoOptions:\n  titleSeparatorThickness: -1\n");
+
+    expect(parsed.videoOptions.titleSeparatorThickness).toBeUndefined();
+    expect(parsed.warnings.join("\n")).toContain("videoOptions.titleSeparatorThickness");
+  });
+
   test("skips a negative outline width", () => {
     const parsed = parseSettingsYaml(
       yaml.dump({
@@ -401,6 +408,7 @@ describe("serializeSettingsYaml", () => {
       addTitleScreen: false,
       titleScreenDuration: 5.5,
       showTitle: false,
+      titleSeparatorThickness: 2.5,
       titleStyle: { fontName: "Georgia", primary: Color.parse("#123456"), shadowX: 2 },
       artistStyle: { fontSize: 20, primary: Color.parse("#654321") },
       countInMode: "line",
@@ -448,6 +456,7 @@ describe("serializeSettingsYaml", () => {
     });
     expect(parsed.videoOptions.color?.primary.toString()).toBe("#222222");
     expect(parsed.videoOptions.color?.shadow?.toString()).toBe("#555555");
+    expect(parsed.videoOptions.titleSeparatorThickness).toBe(2.5);
     expect(parsed.videoOptions.artistStyle?.fontSize).toBe(20);
     expect(parsed.videoOptions.artistStyle?.primary?.toString()).toBe("#654321");
     expect(parsed.videoOptions.outlineWidth).toBe(2);

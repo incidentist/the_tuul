@@ -410,6 +410,33 @@
                 </viewport-tooltip> </template
               ><b-switch v-model="videoOptions.showTitle"></b-switch
             ></b-field>
+            <b-field v-if="videoOptions.showTitle" horizontal>
+              <template #label>
+                Separator Thickness
+                <viewport-tooltip
+                  wide
+                  label="Draw a horizontal line of this thickness between the title and the artist, in the title's style. 0 turns it off."
+                >
+                  <b-icon size="is-small" icon="circle-question"></b-icon>
+                </viewport-tooltip>
+              </template>
+              <b-numberinput
+                expanded
+                :model-value="videoOptions.titleSeparatorThickness"
+                :min="0"
+                :step="0.5"
+                :min-step="0.1"
+                @update:model-value="
+                  (v: number | null | undefined) => {
+                    videoOptions.titleSeparatorThickness = Number(
+                      v ?? videoOptions.titleSeparatorThickness,
+                    );
+                    showTitleInPreview();
+                  }
+                "
+                controls-position="compact"
+              ></b-numberinput>
+            </b-field>
           </template>
         </settings-section>
         <settings-section title="Fonts and Colors" id="fonts-and-colors">

@@ -101,6 +101,9 @@ export interface KaraokeOptions {
   titleScreenDuration?: number;
   // When this is off, the title screen stays blank, for a background that shows its own title.
   showTitle?: boolean;
+  // The thickness of the line between the title and the artist, in pixels on the subtitle canvas.
+  // Zero turns it off.
+  titleSeparatorThickness?: number;
   // The fields left out take the lyrics' own.
   titleStyle?: VoiceStyleOverride;
   // The fields left out take the title's own.
@@ -164,6 +167,7 @@ export const DEFAULT_KARAOKE_OPTIONS: KaraokeOptions = {
   addTitleScreen: true,
   titleScreenDuration: TITLE_SCREEN_DURATION,
   showTitle: true,
+  titleSeparatorThickness: 0,
   titleStyle: {},
   artistStyle: {},
   countInMode: DEFAULT_COUNT_IN_MODE,
@@ -772,6 +776,29 @@ export function karaokeText(
   return line;
 }
 
+const SEPARATOR_WIDTH_FRACTION = 0.75;
+// How much further apart the title separator moves the title and the artist,
+// on top of its thickness, as a multiple of the title's font size.
+const SEPARATOR_ROOM = 0.05;
+// How far the top of the capitals and the baseline are from the top of a row,
+// as multiples of the font size. Both were measured in three of the bundled fonts.
+const CAPITALS_TOP = 0.18;
+const BASELINE = 0.81;
+
+/**
+ * Create the horizontal line between the title and the artist, shown for as long as the title.
+ */
+function createTitleSeparator(title: LyricsLine, thickness: number): LyricsLine {
+  const width = Math.round(SUBTITLE_CANVAS.width * SEPARATOR_WIDTH_FRACTION);
+  const shape = `{\\p1}m 0 0 l ${width} 0 ${width} ${thickness} 0 ${thickness}{\\p0}`;
+  const separator = new LyricsLine([new LyricSegment(shape, title.timestamp, title.endTimestamp)]);
+  separator.customDisplayStartTime = title.customDisplayStartTime;
+  separator.customDisplayEndTime = title.customDisplayEndTime;
+  separator.fadeInDuration = title.fadeInDuration;
+  separator.fadeOutDuration = title.fadeOutDuration;
+  return separator;
+}
+
 export type LineSpacing = Pick<KaraokeOptions, "lineSpacing" | "topMargin">;
 
 const DEFAULT_SPACING: LineSpacing = {
@@ -926,21 +953,48 @@ export class LyricsScreen {
   }
 
   /**
+   * Get the thickness of the line between the title and the artist, rounded to 0.01.
+   * It is zero when the title or the artist is missing.
+   */
+  getSeparatorThickness({ titleSeparatorThickness = 0 }: KaraokeOptions): number {
+    const named = this.lines.filter(({ segments }) => segments.some(({ text }) => text.trim()));
+    return this.kind === "title" && named.length === 2
+      ? Math.round(titleSeparatorThickness * 100) / 100
+      : 0;
+  }
+
+  /**
    * Get the Y coordinates of the rows of each line of the title screen, which is always centered.
    * `fontSizes` holds the font size of each line.
    */
-  getTitleRowTops(fontSizes: number[], { lineSpacing }: LineSpacing): number[][] {
+  getTitleRowTops(fontSizes: number[], options: KaraokeOptions): number[][] {
+    const thickness = this.getSeparatorThickness(options);
+    const room = thickness > 0 ? thickness + fontSizes[0] * SEPARATOR_ROOM : 0;
     let nextLine = 0;
     const offsets = this.lines.map(({ rowCount }, i) => {
       const lineTop = nextLine;
-      const rowHeight = fontSizes[i] * lineSpacing;
-      nextLine += rowCount * rowHeight;
+      const rowHeight = fontSizes[i] * options.lineSpacing;
+      nextLine += rowCount * rowHeight + (i === 0 ? room : 0);
       return range(rowCount).map((row) => lineTop + row * rowHeight);
     });
     const lastRow = offsets.flat().at(-1) ?? 0;
     const blockHeight = lastRow + (fontSizes.at(-1) ?? 0) * GLYPH_BLOCK_RATIO;
     const top = this.middle - blockHeight / 2;
     return offsets.map((rows) => rows.map((offset) => Math.round(top + offset)));
+  }
+
+  /**
+   * Get the Y coordinate of the top of the title separator,
+   * which is centered between the title's baseline and the artist's capitals.
+   */
+  getTitleSeparatorTop(
+    rowTops: number[][],
+    [titleSize, artistSize]: number[],
+    thickness: number,
+  ): number {
+    const baseline = rowTops[0][rowTops[0].length - 1] + titleSize * BASELINE;
+    const capitals = rowTops[1][0] + artistSize * CAPITALS_TOP;
+    return Math.round((baseline + capitals - thickness) / 2);
   }
 
   adjustTimestamps(adjustment: number): LyricsScreen {
@@ -1362,7 +1416,6 @@ export function createStyledScene(renders: VoiceTrackRender[], backgroundOffset 
       const screenStyles = screen.lines.map((_, i) =>
         screen.kind === "title" ? titleStyles[i] : voice,
       );
-      lineStyles.push(...screenStyles);
       const fontSizes = screenStyles.map((style) => styles[style].displayParams.Fontsize as number);
       // The alignment lays out the lyrics. The title screen stays centred.
       const rowTops =
@@ -1373,6 +1426,15 @@ export function createStyledScene(renders: VoiceTrackRender[], backgroundOffset 
                 screen.getLineY(slot, fontSizes[i], options.verticalAlignment, options),
               ),
             );
+      const lines = [...screen.lines];
+      const thickness = screen.getSeparatorThickness(options);
+      if (thickness > 0) {
+        const separatorTop = screen.getTitleSeparatorTop(rowTops, fontSizes, thickness);
+        lines.splice(1, 0, createTitleSeparator(lines[0], thickness));
+        rowTops.splice(1, 0, [separatorTop]);
+        screenStyles.splice(1, 0, screenStyles[0]);
+      }
+      lineStyles.push(...screenStyles);
       const start = screen.startTimestamp ?? 0;
       const end = screen.endTimestamp;
       const zone = screen.verticalZone;
@@ -1383,7 +1445,7 @@ export function createStyledScene(renders: VoiceTrackRender[], backgroundOffset 
         end,
         lane: zone ? { top: zone.top, height: zone.height } : null,
       });
-      screen.lines.forEach((line, lineInScreen) => {
+      lines.forEach((line, lineInScreen) => {
         const tops = rowTops[lineInScreen];
         const where = { voice, screen: scene.screens.length - 1, line: scene.lines.length };
         const rows = line.rows.map((row, rowInLine) => ({

@@ -9,7 +9,7 @@
 import yaml from "js-yaml";
 import { SUBTITLE_CANVAS, TITLE_SCREEN_DURATION, appName } from "@/constants";
 import { AssDocument, AssEvent, AssStyle, parseAss, parseKaraoke } from "./ass";
-import { fitOwnRender, FitVoice, shadowOffset } from "./assFit";
+import { fitOwnRender, FitVoice, isTitleSeparator, shadowOffset } from "./assFit";
 import { joinRows } from "./assRows";
 import { ImportedSyllable, importedTimings, lineMarkup, voiceNames } from "./importedLyrics";
 import { fontLeftOut, MARKUP_REMOVED, Warnings } from "./importWarnings";
@@ -454,6 +454,9 @@ export function assToProjectFiles(text: string, options: { fonts: string[] }): A
     warnings.add(RENDERED_EFFECTS);
   }
   let song: Song = {};
+  if (own) {
+    events = events.filter((event) => !isTitleSeparator(event));
+  }
   const title = own ? titleScreen(events) : null;
   const [titleEvent, artistEvent] = title ? events : [];
   const styleOf = (event: AssEvent | undefined) =>

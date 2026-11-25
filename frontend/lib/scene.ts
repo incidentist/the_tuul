@@ -59,7 +59,8 @@ export interface SceneSyllable {
   // A segment shown in several places has the same number in each of them.
   segment: number;
   kind: SyllableKind;
-  // The plain text. It is empty for a count-in mark or a bar that is drawn as a shape.
+  // The plain text.
+  // It is empty for a count-in mark, a bar or a title separator that is drawn as a shape.
   text: string;
   start: number;
   end: number;

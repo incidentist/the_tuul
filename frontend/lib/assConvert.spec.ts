@@ -172,6 +172,38 @@ describe("assToProjectFiles on the app's own files", () => {
     expect(parseSettingsYaml(imported.settings).videoOptions.artistStyle).toEqual({});
   });
 
+  it("reads the title separator back", () => {
+    const options = {
+      ...DEFAULT_KARAOKE_OPTIONS,
+      titleSeparatorThickness: 2.5,
+      titleStyle: { fontSize: 30, shadowX: 1 },
+    };
+    const text = render([{ voice: "Voice 1", segments }], options);
+    const imported = assToProjectFiles(text, { fonts: FONTS });
+    const settings = parseSettingsYaml(imported.settings);
+
+    expect(imported.warnings).toEqual([]);
+    expect(imported.timings).toEqual({ "Voice 1": segments });
+    expect(settings.song).toMatchObject({ title: "Pale Moon", artist: "The Placeholders" });
+    expect(settings.videoOptions).toMatchObject({ titleSeparatorThickness: 2.5, shadowX: 0 });
+    expect(rerender(imported)).toBe(text);
+  });
+
+  it("reads a title screen without a separator over a hint that says otherwise", () => {
+    const settings = yaml.dump({ videoOptions: { titleSeparatorThickness: 2 } }, { flowLevel: 0 });
+    const text = createMultiVoiceAssFile(
+      [{ voice: "Voice 1", segments, options: DEFAULT_KARAOKE_OPTIONS }],
+      SONG_DURATION,
+      "Pale Moon",
+      "The Placeholders",
+      new FontLibrary(),
+      settings.trim(),
+    );
+    const { videoOptions } = parseSettingsYaml(assToProjectFiles(text, { fonts: FONTS }).settings);
+
+    expect(videoOptions.titleSeparatorThickness).toBe(0);
+  });
+
   it("keeps the timings of a blank title screen in the song's time", () => {
     const early = segments.map((segment) => ({
       ...segment,

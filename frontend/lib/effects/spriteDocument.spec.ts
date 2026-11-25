@@ -58,7 +58,7 @@ describe("spriteDocument", () => {
   );
 
   it("gives every part of every syllable its own color", () => {
-    const { scene, sprites } = documents(OPTIONS);
+    const { scene, sprites } = documents({ ...OPTIONS, titleSeparatorThickness: 2 });
     const { ass } = sprites();
 
     expect(new Set(scene.syllables.map(({ kind }) => kind))).toEqual(
