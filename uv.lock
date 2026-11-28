@@ -2,11 +2,8 @@ version = 1
 revision = 3
 requires-python = "==3.13.*"
 resolution-markers = [
-    "sys_platform != 'darwin' and extra != 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda'",
-    "sys_platform == 'darwin' and extra != 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda'",
-    "sys_platform != 'darwin' and extra == 'group-8-the-tuul-cpu' and extra != 'group-8-the-tuul-cuda'",
-    "sys_platform == 'darwin' and extra == 'group-8-the-tuul-cpu' and extra != 'group-8-the-tuul-cuda'",
-    "extra != 'group-8-the-tuul-cpu' and extra != 'group-8-the-tuul-cuda'",
+    "sys_platform != 'darwin'",
+    "sys_platform == 'darwin'",
 ]
 conflicts = [[
     { package = "the-tuul", group = "cpu" },
@@ -443,7 +440,7 @@ name = "cuda-bindings"
 version = "13.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cuda-pathfinder", marker = "(sys_platform != 'darwin' and extra != 'group-8-the-tuul-cpu') or (extra == 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda') or (extra != 'group-8-the-tuul-cpu' and extra != 'group-8-the-tuul-cuda')" },
+    { name = "cuda-pathfinder", marker = "(sys_platform != 'darwin' and extra != 'group-8-the-tuul-cpu') or (extra == 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/cc/6e/2394f8163360f8391f8f1b7e72d300a82724edb81a7b7084c799fbd4c91f/cuda_bindings-13.3.1-cp313-cp313-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:9efb21c1ee64981e184b9e0ba5eb3179e5ba3d4b51665a6cb52b8ef3d01a7cbf", size = 5920504, upload-time = "2026-05-29T23:11:56.883Z" },
@@ -1298,8 +1295,30 @@ wheels = [
 
 [[package]]
 name = "nodejs-wheel-binaries"
+version = "22.20.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "sys_platform == 'darwin'",
+]
+sdist = { url = "https://files.pythonhosted.org/packages/0f/54/02f58c8119e2f1984e2572cc77a7b469dbaf4f8d171ad376e305749ef48e/nodejs_wheel_binaries-22.20.0.tar.gz", hash = "sha256:a62d47c9fd9c32191dff65bbe60261504f26992a0a19fe8b4d523256a84bd351", size = 8058, upload-time = "2025-09-26T09:48:00.906Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/24/6d/333e5458422f12318e3c3e6e7f194353aa68b0d633217c7e89833427ca01/nodejs_wheel_binaries-22.20.0-py2.py3-none-macosx_11_0_arm64.whl", hash = "sha256:455add5ac4f01c9c830ab6771dbfad0fdf373f9b040d3aabe8cca9b6c56654fb", size = 53246314, upload-time = "2025-09-26T09:47:32.536Z" },
+    { url = "https://files.pythonhosted.org/packages/56/30/dcd6879d286a35b3c4c8f9e5e0e1bcf4f9e25fe35310fc77ecf97f915a23/nodejs_wheel_binaries-22.20.0-py2.py3-none-macosx_11_0_x86_64.whl", hash = "sha256:5d8c12f97eea7028b34a84446eb5ca81829d0c428dfb4e647e09ac617f4e21fa", size = 53644391, upload-time = "2025-09-26T09:47:36.093Z" },
+    { url = "https://files.pythonhosted.org/packages/58/be/c7b2e7aa3bb281d380a1c531f84d0ccfe225832dfc3bed1ca171753b9630/nodejs_wheel_binaries-22.20.0-py2.py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:7a2b0989194148f66e9295d8f11bc463bde02cbe276517f4d20a310fb84780ae", size = 60282516, upload-time = "2025-09-26T09:47:39.88Z" },
+    { url = "https://files.pythonhosted.org/packages/3e/c5/8befacf4190e03babbae54cb0809fb1a76e1600ec3967ab8ee9f8fc85b65/nodejs_wheel_binaries-22.20.0-py2.py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:b5c500aa4dc046333ecb0a80f183e069e5c30ce637f1c1a37166b2c0b642dc21", size = 60347290, upload-time = "2025-09-26T09:47:43.712Z" },
+    { url = "https://files.pythonhosted.org/packages/c0/bd/cfffd1e334277afa0714962c6ec432b5fe339340a6bca2e5fa8e678e7590/nodejs_wheel_binaries-22.20.0-py2.py3-none-musllinux_1_2_aarch64.whl", hash = "sha256:3279eb1b99521f0d20a850bbfc0159a658e0e85b843b3cf31b090d7da9f10dfc", size = 62178798, upload-time = "2025-09-26T09:47:47.752Z" },
+    { url = "https://files.pythonhosted.org/packages/08/14/10b83a9c02faac985b3e9f5e65d63a34fc0f46b48d8a2c3e4caa3e1e7318/nodejs_wheel_binaries-22.20.0-py2.py3-none-musllinux_1_2_x86_64.whl", hash = "sha256:d29705797b33bade62d79d8f106c2453c8a26442a9b2a5576610c0f7e7c351ed", size = 62772957, upload-time = "2025-09-26T09:47:51.266Z" },
+    { url = "https://files.pythonhosted.org/packages/b4/a9/c6a480259aa0d6b270aac2c6ba73a97444b9267adde983a5b7e34f17e45a/nodejs_wheel_binaries-22.20.0-py2.py3-none-win_amd64.whl", hash = "sha256:4bd658962f24958503541963e5a6f2cc512a8cb301e48a69dc03c879f40a28ae", size = 40120431, upload-time = "2025-09-26T09:47:54.363Z" },
+    { url = "https://files.pythonhosted.org/packages/42/b1/6a4eb2c6e9efa028074b0001b61008c9d202b6b46caee9e5d1b18c088216/nodejs_wheel_binaries-22.20.0-py2.py3-none-win_arm64.whl", hash = "sha256:1fccac931faa210d22b6962bcdbc99269d16221d831b9a118bbb80fe434a60b8", size = 38844133, upload-time = "2025-09-26T09:47:57.357Z" },
+]
+
+[[package]]
+name = "nodejs-wheel-binaries"
 version = "24.19.0"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "sys_platform != 'darwin'",
+]
 sdist = { url = "https://files.pythonhosted.org/packages/c0/76/7e97195e14346598565a0de4ca8bdbd5e634b3fb5b1ba590b7b1b89f8a63/nodejs_wheel_binaries-24.19.0.tar.gz", hash = "sha256:db217eef8cab8551667863379b08db4d9067403f6cbbe87481eb40edceb8aa9b", size = 8058, upload-time = "2026-08-19T21:47:19.671Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/8c/52/0774b52c7be8151ad9d5aff44edc100c3f13d6d8eb3765f63ffa40e69fe8/nodejs_wheel_binaries-24.19.0-py2.py3-none-macosx_13_0_arm64.whl", hash = "sha256:e12cbfd69089504e42fb14194ce734a9dcf3eb38c820ca63dd511d36fb964e9c", size = 56047203, upload-time = "2026-08-19T21:46:43.448Z" },
@@ -1352,7 +1371,7 @@ name = "nvidia-cublas"
 version = "13.1.1.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-cuda-nvrtc", marker = "(sys_platform != 'darwin' and extra != 'group-8-the-tuul-cpu') or (extra == 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda') or (extra != 'group-8-the-tuul-cpu' and extra != 'group-8-the-tuul-cuda')" },
+    { name = "nvidia-cuda-nvrtc", marker = "(sys_platform != 'darwin' and extra != 'group-8-the-tuul-cpu') or (extra == 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a7/a1/0bd24ee8c8d03adac032fd2909426a00c88f8c57961b1277ded97f91119f/nvidia_cublas-13.1.1.3-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:b7a210458267ac818974c53038fbec2e969d5c99f305ab15c72522fa9f001dd5", size = 542848918, upload-time = "2026-04-08T18:46:22.985Z" },
@@ -1395,7 +1414,7 @@ name = "nvidia-cudnn-cu13"
 version = "9.20.0.48"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-cublas", marker = "(sys_platform != 'darwin' and extra != 'group-8-the-tuul-cpu') or (extra == 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda') or (extra != 'group-8-the-tuul-cpu' and extra != 'group-8-the-tuul-cuda')" },
+    { name = "nvidia-cublas", marker = "(sys_platform != 'darwin' and extra != 'group-8-the-tuul-cpu') or (extra == 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/56/c5/83384d846b2fd17c44bd499b36c75a45ed4f095fbbb2252294e89cea5c5c/nvidia_cudnn_cu13-9.20.0.48-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:e31454ae00094b0c55319d9d15b6fa2fc50a9e1c0f5c8c80fb75258234e731e1", size = 444574296, upload-time = "2026-03-09T19:28:27.751Z" },
@@ -1408,7 +1427,7 @@ name = "nvidia-cufft"
 version = "12.0.0.61"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-nvjitlink", marker = "(sys_platform != 'darwin' and extra != 'group-8-the-tuul-cpu') or (extra == 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda') or (extra != 'group-8-the-tuul-cpu' and extra != 'group-8-the-tuul-cuda')" },
+    { name = "nvidia-nvjitlink", marker = "(sys_platform != 'darwin' and extra != 'group-8-the-tuul-cpu') or (extra == 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/8b/ae/f417a75c0259e85c1d2f83ca4e960289a5f814ed0cea74d18c353d3e989d/nvidia_cufft-12.0.0.61-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:2708c852ef8cd89d1d2068bdbece0aa188813a0c934db3779b9b1faa8442e5f5", size = 214053554, upload-time = "2025-09-04T08:31:38.196Z" },
@@ -1440,9 +1459,9 @@ name = "nvidia-cusolver"
 version = "12.0.4.66"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-cublas", marker = "(sys_platform != 'darwin' and extra != 'group-8-the-tuul-cpu') or (extra == 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda') or (extra != 'group-8-the-tuul-cpu' and extra != 'group-8-the-tuul-cuda')" },
-    { name = "nvidia-cusparse", marker = "(sys_platform != 'darwin' and extra != 'group-8-the-tuul-cpu') or (extra == 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda') or (extra != 'group-8-the-tuul-cpu' and extra != 'group-8-the-tuul-cuda')" },
-    { name = "nvidia-nvjitlink", marker = "(sys_platform != 'darwin' and extra != 'group-8-the-tuul-cpu') or (extra == 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda') or (extra != 'group-8-the-tuul-cpu' and extra != 'group-8-the-tuul-cuda')" },
+    { name = "nvidia-cublas", marker = "(sys_platform != 'darwin' and extra != 'group-8-the-tuul-cpu') or (extra == 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda')" },
+    { name = "nvidia-cusparse", marker = "(sys_platform != 'darwin' and extra != 'group-8-the-tuul-cpu') or (extra == 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda')" },
+    { name = "nvidia-nvjitlink", marker = "(sys_platform != 'darwin' and extra != 'group-8-the-tuul-cpu') or (extra == 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/c8/c3/b30c9e935fc01e3da443ec0116ed1b2a009bb867f5324d3f2d7e533e776b/nvidia_cusolver-12.0.4.66-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:02c2457eaa9e39de20f880f4bd8820e6a1cfb9f9a34f820eb12a155aa5bc92d2", size = 223467760, upload-time = "2025-09-04T08:33:04.222Z" },
@@ -1455,7 +1474,7 @@ name = "nvidia-cusparse"
 version = "12.6.3.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-nvjitlink", marker = "(sys_platform != 'darwin' and extra != 'group-8-the-tuul-cpu') or (extra == 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda') or (extra != 'group-8-the-tuul-cpu' and extra != 'group-8-the-tuul-cuda')" },
+    { name = "nvidia-nvjitlink", marker = "(sys_platform != 'darwin' and extra != 'group-8-the-tuul-cpu') or (extra == 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f8/94/5c26f33738ae35276672f12615a64bd008ed5be6d1ebcb23579285d960a9/nvidia_cusparse-12.6.3.3-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:80bcc4662f23f1054ee334a15c72b8940402975e0eab63178fc7e670aa59472c", size = 162155568, upload-time = "2025-09-04T08:33:42.864Z" },
@@ -1911,15 +1930,16 @@ wheels = [
 
 [[package]]
 name = "pytubefix"
-version = "11.2.0"
+version = "11.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
-    { name = "nodejs-wheel-binaries" },
+    { name = "nodejs-wheel-binaries", version = "22.20.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin' or (extra == 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda')" },
+    { name = "nodejs-wheel-binaries", version = "24.19.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'darwin' or (extra == 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda')" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/35/a0/9a03870306ccdb6d36d16ae8a132553788654496da895dd078cd2ea2c98d/pytubefix-11.2.0.tar.gz", hash = "sha256:388138c1b3533d5de623ef925946d830642e56dcc4fab72de8e3a2af9c18c6a7", size = 1585748, upload-time = "2026-09-30T00:13:56.958Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ac/11/4f576a1e76634d698216bd7e4b66006460426ed4b29986955cc493959092/pytubefix-11.3.0.tar.gz", hash = "sha256:cedab39bcbf4b4fdbd2975bf3131bf45e11aa20cd89204d8232897f039eb6d09", size = 1594068, upload-time = "2026-11-26T23:24:12.358Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1a/ce/e1a1662e370930a902412907bf489675a7b03f47ed5930fbf633976cb5af/pytubefix-11.2.0-py3-none-any.whl", hash = "sha256:12b4fb60a639eb59aed46a4e64d0bd165ee63075ab3402d3d283b4f2c5c8cf6c", size = 1594647, upload-time = "2026-09-30T00:13:55.129Z" },
+    { url = "https://files.pythonhosted.org/packages/8c/6a/a2bfc6be1f3dfe68b45d6ef9c3c856582f69f04aa6febb7dcb4deee74f8e/pytubefix-11.3.0-py3-none-any.whl", hash = "sha256:45e20aadc99329e9bd24aecfb40d78b8a04599b57091a5c9ab14ca9b89c0db80", size = 1602666, upload-time = "2026-11-26T23:24:10.537Z" },
 ]
 
 [[package]]
@@ -2280,7 +2300,7 @@ requires-dist = [
     { name = "gunicorn", specifier = ">=26.0.0,<27.0.0" },
     { name = "httpx2", specifier = ">=2.9.1,<3.0.0" },
     { name = "librosa", specifier = "<1.0" },
-    { name = "pytubefix", specifier = ">=11.2.0,<12.0.0" },
+    { name = "pytubefix", specifier = ">=11.3.0,<12.0.0" },
     { name = "structlog", specifier = ">=26.1.0,<27.0.0" },
 ]
 
@@ -2320,9 +2340,8 @@ name = "torch"
 version = "2.13.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "sys_platform == 'darwin' and extra != 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda'",
-    "sys_platform == 'darwin' and extra == 'group-8-the-tuul-cpu' and extra != 'group-8-the-tuul-cuda'",
-    "extra != 'group-8-the-tuul-cpu' and extra != 'group-8-the-tuul-cuda'",
+    "sys_platform == 'darwin'",
+    "sys_platform != 'darwin'",
 ]
 dependencies = [
     { name = "cuda-bindings", marker = "(sys_platform == 'linux' and extra != 'group-8-the-tuul-cpu' and extra != 'group-8-the-tuul-cuda') or (extra == 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda')" },
@@ -2405,9 +2424,8 @@ name = "torchvision"
 version = "0.28.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "sys_platform == 'darwin' and extra != 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda'",
-    "sys_platform == 'darwin' and extra == 'group-8-the-tuul-cpu' and extra != 'group-8-the-tuul-cuda'",
-    "extra != 'group-8-the-tuul-cpu' and extra != 'group-8-the-tuul-cuda'",
+    "sys_platform == 'darwin'",
+    "sys_platform != 'darwin'",
 ]
 dependencies = [
     { name = "numpy", marker = "sys_platform == 'darwin' or (extra == 'group-8-the-tuul-cpu' and extra == 'group-8-the-tuul-cuda') or (extra != 'group-8-the-tuul-cpu' and extra != 'group-8-the-tuul-cuda')" },
