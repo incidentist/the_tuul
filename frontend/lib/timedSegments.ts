@@ -122,7 +122,7 @@ export function fromLyric({ text, spacersBefore, spacersAfter }: Segment): Timed
 /**
  * The stored segment with its text and spacer counts replaced by the lyric segment's.
  */
-function relabel(stored: TimedSegment, lyric: Segment): TimedSegment {
+export function relabel(stored: TimedSegment, lyric: Segment): TimedSegment {
   const { spacersBefore: _before, spacersAfter: _after, ...timings } = stored;
   return { ...timings, ...fromLyric(lyric) };
 }
@@ -372,7 +372,7 @@ function joinLines(lines: TimedSegment[][]): TimedSegment[] {
  * The segments split into lines, each ending at a segment whose text ends in a line break.
  * What follows the last line break is a line of its own.
  */
-function splitLines<T extends { text: string }>(segments: T[]): T[][] {
+export function splitLines<T extends { text: string }>(segments: T[]): T[][] {
   const lines: T[][] = [];
   let line: T[] = [];
   for (const segment of segments) {

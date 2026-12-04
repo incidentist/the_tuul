@@ -179,10 +179,50 @@ describe("TimingEditTab", () => {
     wrapper.vm.draft = wrapper.vm.draft.replace('"world"', '"there"');
     wrapper.vm.apply();
 
-    expect(wrapper.vm.error).toContain(
-      "Edit the words, blank lines and row breaks in the Lyrics tab.",
-    );
+    expect(wrapper.vm.error).toContain("Change its words and row breaks in the Lyrics tab");
+    expect(wrapper.vm.errorRow).toBe(5);
     expect(useLyricsStore().lyricText).toContain("hel/lo_world");
+  });
+
+  it("shows every voice's section under its voice row when the song has several voices", () => {
+    const wrapper = mountTab("[Anna]\nhel/lo_world\n[Ben]\nother_words");
+
+    expect(wrapper.vm.draft).toMatch(/^voice "Anna"\n\npage\n\n-\n"hel"/);
+    expect(wrapper.vm.draft).toContain('voice "Ben"\n\npage\n\n-\n"other "\n"words"\n-\n');
+  });
+
+  it("moves a line to another voice, changing only its tag in the lyrics", () => {
+    const wrapper = mountTab("[Anna]\nhel/lo\nworld\n\n[Ben]\nother_words");
+    const line = wrapper.vm.draft.match(/-\n"world".*\n-\n/)![0];
+    wrapper.vm.draft = wrapper.vm.draft
+      .replace(line, "")
+      .replace('voice "Ben"\n\npage\n\n', `voice "Ben"\n\npage\n\n${line}\npage\n\n`);
+    wrapper.vm.apply();
+
+    expect(wrapper.vm.error).toBe("");
+    expect(useLyricsStore().lyricText).toBe("[Anna]\nhel/lo\n[Ben]\nworld\n\n[Ben]\nother_words");
+    const { Anna, Ben } = useTimingsStore().segmentsByVoice;
+    expect(Anna.map(({ start }) => start)).toEqual([0.5, 1]);
+    expect(Ben[0]).toEqual({ text: "world\n\n", start: 1.5, end: 2 });
+    expect(wrapper.vm.draft).toBe(wrapper.vm.current);
+  });
+
+  it("only requires times in order in the sections that changed", () => {
+    const wrapper = mountTab("[Anna]\nhel/lo_world\n[Ben]\nother_words");
+    useTimingsStore().resetVoiceSegments({
+      Ben: [
+        { text: "other_", start: 5 },
+        { text: "words", start: 4 },
+      ],
+    });
+    wrapper.vm.draft = wrapper.vm.current.replace("00:01.00", "00:01.20");
+    wrapper.vm.apply();
+    expect(wrapper.vm.error).toBe("");
+
+    wrapper.vm.draft = wrapper.vm.current.replace("00:05.00", "00:04.50");
+    wrapper.vm.apply();
+    expect(wrapper.vm.error).toContain("Timecodes must not go backwards");
+    expect(useTimingsStore().segmentsByVoice.Ben[0].start).toBe(5);
   });
 
   it("writes a new spacer back to the lyrics, keeping the timings", () => {

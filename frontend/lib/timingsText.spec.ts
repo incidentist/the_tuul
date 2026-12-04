@@ -18,8 +18,10 @@ import {
   isTimingsText,
   parseTimingsText,
   parseVoiceTimingsText,
+  parseVoicesTimingsText,
   writeTimingsText,
   writeVoiceTimingsText,
+  writeVoicesTimingsText,
 } from "./timingsText";
 
 const file = (...rows: string[]) => rows.join("\n") + "\n";
@@ -767,6 +769,66 @@ describe("the section of one voice", () => {
   test("returns its warnings", () => {
     const { warnings } = parseVoiceTimingsText(file("00:05.00", '"a"  00:01.00', "-"));
     expect(warnings).toEqual([DISPLAY_PERIOD_WIDENED]);
+  });
+});
+
+describe("the sections of every voice", () => {
+  const byVoice: Record<string, TimedSegment[]> = {
+    Anna: [
+      { text: "zo_", start: 1 },
+      { text: "mi", start: 1.5, end: 2 },
+    ],
+    Ben: [{ text: "ka", start: 3 }],
+  };
+  const sections = file(
+    'voice "Anna"',
+    "",
+    "page",
+    "",
+    "-",
+    '"zo "  00:01.00',
+    '"mi"   00:01.50  00:02.00',
+    "-",
+    "",
+    'voice "Ben"',
+    "",
+    "page",
+    "",
+    "-",
+    '"ka"  00:03.00',
+    "-",
+  );
+
+  test("are written under their voice rows, without the signature", () => {
+    expect(writeVoicesTimingsText(byVoice, ["Anna", "Ben"])).toBe(sections);
+  });
+
+  test("read back what they wrote, with the row of each voice and line", () => {
+    expect(parseVoicesTimingsText(sections)).toEqual({
+      voices: byVoice,
+      warnings: [],
+      lineRows: { Anna: [5], Ben: [14] },
+      voiceRows: { Anna: 1, Ben: 10 },
+      backwardErrors: {},
+    });
+  });
+
+  test("need a voice row before any line, and no signature", () => {
+    expect(() => parseVoicesTimingsText(file("page", "-", '"a"', "-"))).toThrow(
+      "Row 1: Each voice's section starts with its voice row",
+    );
+    expect(() => parseVoicesTimingsText(file("Toul timings 3", 'voice "Anna"'))).toThrow(
+      "Row 1: This row belongs to the whole timings file",
+    );
+  });
+
+  test("return the first time that goes backwards in each voice, rather than throw it", () => {
+    const { backwardErrors } = parseVoicesTimingsText(
+      file('voice "Anna"', "-", '"a "  00:02.00', '"b "  00:01.00', '"c"  00:00.50', "-"),
+    );
+    expect(Object.keys(backwardErrors)).toEqual(["Anna"]);
+    expect(backwardErrors.Anna.row).toBe(4);
+    expect(backwardErrors.Anna.message).toContain("Timecodes must not go backwards");
   });
 });
 

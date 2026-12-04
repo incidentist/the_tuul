@@ -822,6 +822,15 @@ export const useTimingsStore = defineStore("timings", {
       this.commitBaseline();
     },
 
+    /**
+     * Replace the segments of the given voices, and keep the others.
+     */
+    resetVoiceSegments(byVoice: SegmentsByVoice) {
+      this._segmentsByVoice = { ...this._segmentsByVoice, ...copySegmentsByVoice(byVoice) };
+      this.normalizeLineBounds();
+      this.commitBaseline();
+    },
+
     resetTimings(newTimings: Timings = []) {
       const lyricText = useLyricsStore().lyricTextForVoice(this.activeVoice);
       this._segmentsByVoice = {

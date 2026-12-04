@@ -7,18 +7,20 @@
     :visible="advancedStore.isAdvanced"
     class="timing-edit-tab"
   >
-    <div class="title-row">
-      <h2 class="title">Edit Timings</h2>
-      <voice-selector />
-    </div>
+    <h2 class="title">Edit Timings</h2>
     <help-section>
       <p>
-        This is the active voice's part of <code>timings.txt</code>. Each line of lyrics sits
-        between two time rows, and each row in between is a syllable: its text in quotes, when it
-        starts, then when it ends. A syllable with no end lasts until the next one starts. A space
-        at the end of a syllable ends its word, and <code>page</code> starts a new page. A time row
-        followed directly by another one is a blank line that keeps its place on the page, and a
-        <code>|</code> row between two syllables continues their line on the row below.
+        <template v-if="hasSeveralVoices">
+          This is <code>timings.txt</code> without its first row, with each voice's part under its
+          <code>voice</code> row.
+        </template>
+        <template v-else>This is the song's part of <code>timings.txt</code>.</template>
+        Each line of lyrics sits between two time rows, and each row in between is a syllable: its
+        text in quotes, when it starts, then when it ends. A syllable with no end lasts until the
+        next one starts. A space at the end of a syllable ends its word, and
+        <code>page</code> starts a new page. A time row followed directly by another one is a blank
+        line that keeps its place on the page, and a <code>|</code> row between two syllables
+        continues their line on the row below.
       </p>
       <p>
         The time rows around a line hold when it appears and disappears, and <code>-</code> leaves
@@ -34,6 +36,12 @@
       <p>
         Edit the times to fine-tune them, or copy times from one place and paste them elsewhere to
         reuse the exact same timing. Comments that start with <code>#</code> are dropped on Apply.
+      </p>
+      <p v-if="hasSeveralVoices">
+        To give a line to another voice, cut it and paste it into that voice's part, where it is
+        sung. Copy it there instead to have both voices sing it. Apply only changes the voice tags
+        around the line in the lyrics, so its words, its row breaks and the blank lines between
+        pages change in the Lyrics tab.
       </p>
       <p>
         Press <b>Apply</b> to use your edits, or <b>Reload</b> to discard them and show the current
@@ -69,7 +77,6 @@ import { EditorView, GutterMarker, gutterLineClass, keymap, lineNumbers } from "
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { BButton, BMessage } from "buefy";
 import HelpSection from "@/components/HelpSection.vue";
-import VoiceSelector from "@/components/VoiceSelector.vue";
 import { useTimingsStore } from "@/stores/timings";
 import { useHistoryStore } from "@/stores/history";
 import { useAdvancedStore } from "@/stores/advanced";
@@ -78,9 +85,13 @@ import {
   TimingsTextError,
   keepReviewFlags,
   parseVoiceTimingsText,
+  parseVoicesTimingsText,
   writeVoiceTimingsText,
+  writeVoicesTimingsText,
 } from "@/lib/timingsText";
 import { joinLyrics } from "@/lib/timing";
+import { TimedSegment, fromLyric } from "@/lib/timedSegments";
+import { applyVoiceSections } from "@/lib/voiceSections";
 import { VoiceId } from "@/lib/voices";
 import {
   findAndReplace,
@@ -118,7 +129,7 @@ const errorRowField = StateField.define<RangeSet<GutterMarker>>({
 });
 
 export default defineComponent({
-  components: { BButton, BMessage, HelpSection, VoiceSelector },
+  components: { BButton, BMessage, HelpSection },
   setup() {
     const timingsStore = useTimingsStore();
     const lyricsStore = useLyricsStore();
@@ -182,8 +193,25 @@ export default defineComponent({
     isEnabled(): boolean {
       return this.timingsStore.length > 0;
     },
+    hasSeveralVoices(): boolean {
+      return this.lyricsStore.voices.length > 1;
+    },
+    /**
+     * Get each voice's segments, untimed for a voice that has none yet.
+     */
+    voiceSegments(): Record<VoiceId, TimedSegment[]> {
+      return Object.fromEntries(
+        this.lyricsStore.voices.map((voice) => [
+          voice,
+          this.timingsStore.segmentsByVoice[voice] ??
+            this.lyricsStore.segmentsForVoice(voice).map(fromLyric),
+        ]),
+      );
+    },
     current(): string {
-      return writeVoiceTimingsText(this.timingsStore.activeSegments);
+      return this.hasSeveralVoices
+        ? writeVoicesTimingsText(this.voiceSegments, this.lyricsStore.voices)
+        : writeVoiceTimingsText(this.timingsStore.activeSegments);
     },
     hasChanges(): boolean {
       return this.draft !== this.current;
@@ -217,11 +245,6 @@ export default defineComponent({
     errorRow(row: number | undefined) {
       this.view?.dispatch({ effects: setErrorRow.of(row) });
     },
-    activeVoice() {
-      this.error = "";
-      this.errorRow = undefined;
-      this.warnings = [];
-    },
     current: {
       immediate: true,
       handler(value: string) {
@@ -233,27 +256,7 @@ export default defineComponent({
     apply() {
       this.warnings = [];
       try {
-        const { segments: parsed, warnings } = parseVoiceTimingsText(this.draft);
-        const edited = joinLyrics(parsed);
-        // A spacer lives in the lyrics like a word, so changing one changes the lyrics too.
-        const lyricsChanged =
-          edited !== joinLyrics(this.lyricsStore.segmentsForVoice(this.activeVoice));
-        // Only a voice that owns the whole lyric blob can have words written back to it.
-        // Putting an edit back through the `[tag]` lines of a multi-voice blob is not implemented.
-        if (lyricsChanged && this.lyricsStore.voices.length > 1) {
-          this.error =
-            "This tab can only change timings while the song has more than one voice. Edit the words, blank lines and row breaks in the Lyrics tab.";
-          return;
-        }
-
-        this.historyStore.record({ label: "Edit", tab: "edit" }, () => {
-          this.timingsStore.resetSegments(
-            keepReviewFlags(this.timingsStore.activeSegments, parsed),
-          );
-          if (lyricsChanged) {
-            this.lyricsStore.setLyrics(edited);
-          }
-        });
+        const warnings = this.hasSeveralVoices ? this.applyVoices() : this.applyVoice();
         // A rewrite that only drops comments leaves `current` as it was, so its watcher won't fire.
         this.draft = this.current;
         this.error = "";
@@ -262,8 +265,66 @@ export default defineComponent({
       } catch (e) {
         this.error = "Could not apply timings: " + (e as Error).message;
         this.errorRow = e instanceof TimingsTextError ? e.row : undefined;
+        if (this.errorRow !== undefined) this.scrollToRow(this.errorRow);
       }
     },
+
+    /**
+     * Apply the draft of a song with one voice. The draft can change the song's words too.
+     */
+    applyVoice(): string[] {
+      const { segments: parsed, warnings } = parseVoiceTimingsText(this.draft);
+      const edited = joinLyrics(parsed);
+      // A spacer lives in the lyrics like a word, so changing one changes the lyrics too.
+      const lyricsChanged =
+        edited !== joinLyrics(this.lyricsStore.segmentsForVoice(this.activeVoice));
+      this.historyStore.record({ label: "Edit", tab: "edit" }, () => {
+        this.timingsStore.resetSegments(keepReviewFlags(this.timingsStore.activeSegments, parsed));
+        if (lyricsChanged) {
+          this.lyricsStore.setLyrics(edited);
+        }
+      });
+      return warnings;
+    },
+
+    /**
+     * Apply the draft of a song with several voices, where a line can move to another voice.
+     */
+    applyVoices(): string[] {
+      const parsed = parseVoicesTimingsText(this.draft);
+      const stored = this.voiceSegments;
+      // A section left as it was keeps its exact times and review flags,
+      // even times that go backwards.
+      const sections = Object.fromEntries(
+        Object.entries(parsed.voices).map(([voice, segments]) => {
+          const unchanged =
+            voice in stored &&
+            writeVoiceTimingsText(segments) === writeVoiceTimingsText(stored[voice]);
+          if (!unchanged && parsed.backwardErrors[voice]) {
+            throw parsed.backwardErrors[voice];
+          }
+          return [voice, unchanged ? stored[voice] : segments];
+        }),
+      );
+      const edit = applyVoiceSections(this.lyricsStore.lyricText, stored, sections, parsed);
+      this.historyStore.record({ label: "Edit", tab: "edit" }, () => {
+        this.lyricsStore.setLyrics(edit.lyricText);
+        this.timingsStore.resetVoiceSegments(edit.segmentsByVoice);
+      });
+      return [...parsed.warnings, ...edit.warnings];
+    },
+
+    /**
+     * Scroll the editor so that the given row is in the middle of its view.
+     */
+    scrollToRow(row: number) {
+      const view = this.view;
+      if (!view || row > view.state.doc.lines) return;
+      view.dispatch({
+        effects: EditorView.scrollIntoView(view.state.doc.line(row).from, { y: "center" }),
+      });
+    },
+
     reload() {
       this.draft = this.current;
       this.error = "";
@@ -279,21 +340,6 @@ export default defineComponent({
   display: flex;
   flex-direction: column;
   height: 100%;
-}
-
-.title-row {
-  display: flex;
-  flex-direction: row;
-  justify-content: space-between;
-  align-items: center;
-  gap: 1rem;
-  flex-wrap: wrap;
-}
-
-/* Bulma only spaces a title that is :not(:last-child), and the voice selector beside it
-   is v-if'd away for single-voice songs. The row owns the spacing instead. */
-.title-row .title {
-  margin-bottom: 0;
 }
 
 .apply-warnings ul {
