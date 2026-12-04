@@ -700,6 +700,35 @@ export function hasMuteBounds(segment: TimedSegment): boolean {
   return segment.muteStart !== undefined || segment.muteEnd !== undefined;
 }
 
+export interface BackwardTime {
+  // The segment whose time goes back.
+  index: number;
+  // The segment before it, with the later time.
+  previousIndex: number;
+  time: number;
+  previousTime: number;
+}
+
+/**
+ * Find the first place where the segments' times go backwards.
+ * Each start and end is compared with the time before it.
+ */
+export function firstBackwardTime(segments: TimedSegment[]): BackwardTime | undefined {
+  let previous: { index: number; time: number } | undefined;
+  for (const [index, { start, end }] of segments.entries()) {
+    for (const time of [start, end]) {
+      if (time === undefined) {
+        continue;
+      }
+      if (previous && time < previous.time) {
+        return { index, previousIndex: previous.index, time, previousTime: previous.time };
+      }
+      previous = { index, time };
+    }
+  }
+  return undefined;
+}
+
 /**
  * When each timed syllable is sung, keyed by its index, from segments with their starts resolved.
  * An open end runs to the next syllable's start, and the last one's to `songEnd`.

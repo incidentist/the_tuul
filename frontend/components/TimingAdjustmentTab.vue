@@ -306,6 +306,37 @@
         />
       </div>
     </b-message>
+    <b-message
+      v-if="backwardStep || otherBackwardVoices.length > 0"
+      type="is-warning"
+      has-icon
+      icon="warning"
+      icon-size="is-small"
+      class="backward-message"
+    >
+      <p v-if="backwardStep?.line === null">
+        The times in
+        <button type="button" class="link-button" @click="goToSegment(backwardStep.previousIndex)">
+          “{{ backwardStep.previousLine }}”
+        </button>
+        go back from {{ backwardStep.from }} to {{ backwardStep.to }}, which can put lines on screen
+        at the wrong time.
+      </p>
+      <p v-else-if="backwardStep">
+        This voice's times go back from {{ backwardStep.from }} in
+        <button type="button" class="link-button" @click="goToSegment(backwardStep.previousIndex)">
+          “{{ backwardStep.previousLine }}”
+        </button>
+        to {{ backwardStep.to }} in
+        <button type="button" class="link-button" @click="goToSegment(backwardStep.index)">
+          “{{ backwardStep.line }}”</button
+        >, which can put lines on screen at the wrong time.
+      </p>
+      <p v-if="otherBackwardVoices.length > 0">
+        The times of {{ otherBackwardVoices.length === 1 ? "voice" : "voices" }}
+        {{ otherBackwardVoices.join(", ") }} go back in time. Pick one under Voice to see where.
+      </p>
+    </b-message>
     <div class="adjust-top">
       <Teleport defer to="#drawer-settings-adjust" :disabled="!isCompact">
         <div class="adjustment-form" :class="{ 'is-in-drawer': isCompact }">
@@ -664,6 +695,7 @@ import { VoiceId } from "@/lib/voices";
 import { clampSegmentOverlaps } from "@/lib/timingValidation";
 import { isDragging } from "@/lib/wavesurferPlugins/OpenEndedRegionPlugin";
 import { TimedSegment, fromLyric, hasDisplayPeriod, unflagged } from "@/lib/timedSegments";
+import { formatTimecode } from "@/lib/timingsText";
 import {
   TapPass,
   followHead,
@@ -706,6 +738,28 @@ import { CJK_FONT, SYMBOL_FONT } from "@/lib/fonts";
 import { useFallbackFontsStore } from "@/stores/fallbackFonts";
 import { default as BuefyColor } from "buefy/src/utils/color";
 import { DEFAULT_OUTLINE_WIDTH, GAP_MAX_LEAD } from "@/constants";
+
+interface BackwardStep {
+  index: number;
+  previousIndex: number;
+  from: string;
+  to: string;
+  previousLine: string;
+  line: string | null;
+}
+
+/**
+ * Get the text of the line that starts at segment `first`, with its rows joined by spaces.
+ */
+function lineText(segments: TimedSegment[], starts: number[], first: number): string {
+  const end = starts.find((start) => start > first) ?? segments.length;
+  return segments
+    .slice(first, end)
+    .map((segment) => displayText(segment.text))
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 // The arrow keys step by the playhead preroll,
 // so stepping and the preview jump after a drag agree on what one step is worth.
@@ -1078,6 +1132,33 @@ export default defineComponent({
     reviewIndices(): number[] {
       return this.timingsStore.activeSegments.flatMap(({ review }, index) =>
         review ? [index] : [],
+      );
+    },
+    /**
+     * Find where the active voice's times first go back, and the lines on each side.
+     * `line` is null when both times are in the same line.
+     */
+    backwardStep(): BackwardStep | null {
+      const backward = this.timingsStore.backwardTimeByVoice[this.activeVoice];
+      if (!backward) return null;
+      const segments = this.timingsStore.activeSegments;
+      const starts = lineStarts(segments);
+      const lineOf = (index: number) => findLast(starts, (start) => start <= index) ?? 0;
+      return {
+        index: backward.index,
+        previousIndex: backward.previousIndex,
+        from: formatTimecode(backward.previousTime),
+        to: formatTimecode(backward.time),
+        previousLine: lineText(segments, starts, lineOf(backward.previousIndex)),
+        line:
+          lineOf(backward.index) === lineOf(backward.previousIndex)
+            ? null
+            : lineText(segments, starts, lineOf(backward.index)),
+      };
+    },
+    otherBackwardVoices(): VoiceId[] {
+      return this.lyricsStore.voices.filter(
+        (voice) => voice !== this.activeVoice && this.timingsStore.backwardTimeByVoice[voice],
       );
     },
     reviewCountTitle(): string {
@@ -2263,6 +2344,7 @@ buttons float over it, and the settings open in a drawer. */
 .is-immersive > .title-row,
 .is-immersive > .help-section,
 .is-immersive > .status-message,
+.is-immersive > .backward-message,
 .is-immersive > .rotate-hint,
 .is-immersive > .adjust-top,
 .is-immersive .adjust-top > .subtitle-display,

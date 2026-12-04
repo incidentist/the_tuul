@@ -20,9 +20,11 @@ import {
 import { LinePlacement, placeLines } from "@/lib/linePlacements";
 import { songOffset, titleFrameTime } from "@/lib/screenSlots";
 import {
+  BackwardTime,
   TimedSegment,
   carryMovedLines,
   clearRetimedFlags,
+  firstBackwardTime,
   fromEvents,
   fromLyric,
   hasDisplayPeriod,
@@ -365,6 +367,18 @@ export const useTimingsStore = defineStore("timings", {
           voice,
           segments.filter(({ review }) => review).length,
         ]),
+      );
+    },
+
+    /**
+     * Find where the times of each voice first go backwards, for the voices where they do.
+     */
+    backwardTimeByVoice(state): Record<VoiceId, BackwardTime> {
+      return Object.fromEntries(
+        Object.entries(state._segmentsByVoice).flatMap(([voice, segments]) => {
+          const backward = firstBackwardTime(segments);
+          return backward ? [[voice, backward]] : [];
+        }),
       );
     },
 
