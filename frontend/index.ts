@@ -1,7 +1,7 @@
 import { createApp } from "vue";
 import Buefy from "buefy";
 import { createPinia } from "pinia";
-import { setupErrorHandling } from "@/lib/util";
+import { noticeErrorsWith, setupErrorHandling } from "@/lib/util";
 import App from "@/App.vue";
 import "@/main.scss";
 import { useHistoryStore } from "@/stores/history";
@@ -32,6 +32,7 @@ window.addEventListener("load", function () {
     defaultIconComponent: "font-awesome-icon",
   });
   app.config.errorHandler = logError;
+  noticeErrorsWith(app.config.globalProperties.$buefy.snackbar);
   app.component("font-awesome-icon", FontAwesomeIcon);
 
   // Options stores can't auto-wire persistence via watch() inside setup, so
