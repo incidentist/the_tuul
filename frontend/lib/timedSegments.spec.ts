@@ -775,7 +775,7 @@ describe("carryMovedLines", () => {
     ]);
   });
 
-  it("flags a line that lands out of time order", () => {
+  it("doesn't move a line whose timing doesn't fit between the lines around its new place", () => {
     const stored = {
       lead: [
         { text: "one\n", start: 1 },
@@ -784,11 +784,21 @@ describe("carryMovedLines", () => {
       choir: [{ text: "four", start: 4 }],
     };
 
-    expect(carryMovedLines(stored, { lead: lyrics("one\nfour\nthree"), choir: [] }).lead).toEqual([
-      { text: "one\n", start: 1 },
-      { text: "four\n", start: 4, review: "moved" },
-      { text: "three", start: 3 },
-    ]);
+    expect(carryMovedLines(stored, { lead: lyrics("one\nfour\nthree"), choir: [] })).toBe(stored);
+  });
+
+  it("doesn't copy the timing of a repeat that the gaining voice already holds", () => {
+    // The lead's segments still hold the "la" that an earlier edit moved to the choir.
+    const stored = {
+      lead: [{ text: "la", start: 8 }],
+      choir: [
+        { text: "hey\n", start: 2 },
+        { text: "ho\n", start: 4 },
+        { text: "la", start: 8 },
+      ],
+    };
+
+    expect(carryMovedLines(stored, { lead: [], choir: lyrics("hey\nla\nho\nla") })).toBe(stored);
   });
 
   it("leaves an untimed line, and a line a voice kept, where they are", () => {

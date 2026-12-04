@@ -206,9 +206,10 @@ export function raisedFlags(
 
 /**
  * Each voice's stored segments, with the lines that a change of voice tags moved carried along.
- * A timed line that one voice lost moves to a voice that gained a line drawn the same way.
+ * A timed line that one voice lost moves to a voice that gained a line drawn the same way,
+ * if its times fit between the timed lines around that line.
  * It goes where the new lyrics put it, so `reconcile` pairs it with that line like an unchanged one.
- * A moved line out of time order with its new neighbours is flagged for review, not reordered.
+ * A moved line still out of time order once its repeats are sorted is flagged for review.
  * `lyricsByVoice` holds the lyric segments of every voice that a line can leave or join.
  */
 export function carryMovedLines(
@@ -234,31 +235,40 @@ export function carryMovedLines(
   const arrivals = new Map<VoiceId, Map<number, TimedSegment[]>>();
   for (const { voice, stored, current, matches } of diffs) {
     const storedAt = new Map(matches.map(([i, j]) => [j, i]));
-    let latestStart = -Infinity;
+    const storedKeys = stored.map(lineKey);
+    // The lines placed so far in this voice, kept or moved in.
+    const placed: { key: string; starts: number[] }[] = [];
     current.forEach((segments, j) => {
+      const key = lineKey(segments);
       const keptLine = storedAt.get(j);
       if (keptLine !== undefined) {
-        latestStart = Math.max(latestStart, ...startsOf(stored[keptLine]));
+        placed.push({ key, starts: startsOf(stored[keptLine]) });
         return;
       }
       const candidates = lost.filter(
-        (candidate) =>
-          !taken.has(candidate) && candidate.voice !== voice && candidate.key === lineKey(segments),
+        (candidate) => !taken.has(candidate) && candidate.voice !== voice && candidate.key === key,
+      );
+      // Repeats of the line are sorted into time order afterwards,
+      // so only the other lines around it bound where it fits.
+      const latestStart = Math.max(
+        ...placed.filter((line) => line.key !== key).flatMap((line) => line.starts),
       );
       const nextStart = Math.min(
-        ...matches.filter(([, k]) => k > j).flatMap(([i]) => startsOf(stored[i])),
+        ...matches
+          .filter(([i, k]) => k > j && storedKeys[i] !== key)
+          .flatMap(([i]) => startsOf(stored[i])),
       );
-      // A repeated line has several candidates, and the one that keeps the voice in time order
-      // is the one that was sung here.
-      const source =
-        candidates.find((candidate) => {
-          const starts = startsOf(candidate.segments);
-          return Math.min(...starts) > latestStart && Math.max(...starts) < nextStart;
-        }) ?? candidates[0];
+      // A repeated line has several candidates, and the one that fits is the one sung here.
+      // When none fits, the line stays untimed,
+      // since any of their timings would make the voice's times go backwards.
+      const source = candidates.find((candidate) => {
+        const starts = startsOf(candidate.segments);
+        return Math.min(...starts) > latestStart && Math.max(...starts) < nextStart;
+      });
       if (source) {
         taken.add(source);
         arrivals.set(voice, (arrivals.get(voice) ?? new Map()).set(j, source.segments));
-        latestStart = Math.max(latestStart, ...startsOf(source.segments));
+        placed.push({ key, starts: startsOf(source.segments) });
       }
     });
   }
