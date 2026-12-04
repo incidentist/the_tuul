@@ -545,7 +545,9 @@ export function displayQuickLinesEarly(
     // Remove the leaving lines when the line after them is halfway done singing
     const singStart = lineAfterEarlyRemovals.singTimestamp;
     const singDuration = lineAfterEarlyRemovals.endTimestamp - singStart;
-    const earlyRemovalTime = singStart + singDuration * 0.5;
+    const firstEarlyLineStart = Math.min(...earlyDisplayLines.map((line) => line.timestamp));
+    // An early line is shown by its start at the latest, so the leaving lines are removed by then.
+    const earlyRemovalTime = Math.min(singStart + singDuration * 0.5, firstEarlyLineStart);
     const earlyDisplayTime = singStart + singDuration * 0.75;
     leaving.forEach((j) => {
       screen.lines[j].customDisplayEndTime = earlyRemovalTime;
@@ -556,7 +558,7 @@ export function displayQuickLinesEarly(
     placeStaggeredScreen(screens, i + 1, displayOptions);
 
     earlyDisplayLines.forEach((line) => {
-      line.customDisplayStartTime = earlyDisplayTime;
+      line.customDisplayStartTime = Math.min(earlyDisplayTime, line.timestamp);
     });
   }
   return screens;
@@ -691,6 +693,21 @@ export function applyStoredDisplayPeriods(screens: LyricsScreen[]): LyricsScreen
 
 export function displayStartOf(line: LyricsLine, screen: LyricsScreen): Timestamp {
   return line.customDisplayStartTime ?? screen.startTimestamp ?? 0;
+}
+
+/**
+ * Show each lyrics line no later than its first segment, which can be its count-in.
+ * Times that go backwards can leave a screen starting after some of its lines.
+ */
+export function showLinesByTheirStart(screens: LyricsScreen[]): LyricsScreen[] {
+  for (const screen of screens.filter(({ kind }) => kind === "lyrics")) {
+    for (const line of screen.lines) {
+      if (line.segments.length > 0 && displayStartOf(line, screen) > line.timestamp) {
+        line.customDisplayStartTime = line.timestamp;
+      }
+    }
+  }
+  return screens;
 }
 
 /**

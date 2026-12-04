@@ -32,6 +32,7 @@ import {
   makeRoomForTitleScreen,
   placeStaggeredScreens,
   quickStartDelay,
+  showLinesByTheirStart,
   titleScreenDelay,
   unstagger,
 } from "./adjustments";
@@ -1777,6 +1778,7 @@ export function createScreens(
     artist,
     fonts,
   );
+  screens = showLinesByTheirStart(screens);
   if (options.useStoredDisplayPeriods) {
     screens = applyStoredDisplayPeriods(screens);
     endTitleScreenBy(screens, earliestStoredStart(screens));
@@ -1980,6 +1982,7 @@ export function layOutVoices(
   assignVoiceLanes(renders);
   for (const render of renders) {
     placeStaggeredScreens(render.screens, render.options);
+    render.screens = showLinesByTheirStart(render.screens);
     if (render.options.useStoredDisplayPeriods) {
       render.screens = applyStoredDisplayPeriods(render.screens);
     }

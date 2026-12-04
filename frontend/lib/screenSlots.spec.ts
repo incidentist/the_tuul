@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_KARAOKE_OPTIONS, KaraokeOptions, layOutVoices, LyricsScreen } from "./timing";
 import { TimedSegment } from "./timedSegments";
 import { LINE_FADE, titleFrameTime } from "./screenSlots";
-import { displayEndOf } from "./adjustments";
+import { displayEndOf, displayStartOf } from "./adjustments";
 import { TITLE_SCREEN_DURATION } from "@/constants";
 
 const options: KaraokeOptions = {
@@ -141,6 +141,38 @@ describe("fadeLines", () => {
 
     expect([title.customDisplayEndTime, title.fadeOutDuration]).toEqual([3, LINE_FADE]);
     expect([artist.customDisplayEndTime, artist.fadeOutDuration]).toEqual([3, LINE_FADE]);
+  });
+});
+
+describe("times that go backwards", () => {
+  // The middle screen sings late in the song, and the last one goes back to its start.
+  const backwards: TimedSegment[] = [
+    { text: "lo\n\n", start: 4 },
+    { text: "ma_" },
+    { text: "ri\n" },
+    { text: "ta_", start: 14 },
+    { text: "na\n", start: 14.6, end: 14.7 },
+    { text: "su_" },
+    { text: "ke\n\n" },
+    { text: "vo", start: 6, end: 6.5 },
+  ];
+
+  function lateLines(screens: LyricsScreen[]) {
+    return screens
+      .filter((screen) => screen.kind === "lyrics")
+      .flatMap((screen) =>
+        screen.lines
+          .filter((line) => displayStartOf(line, screen) > line.timestamp)
+          .map((line) => line.segments.map(({ text }) => text).join("")),
+      );
+  }
+
+  it("shows every line by its first syllable", () => {
+    expect(lateLines(layOut(backwards))).toEqual([]);
+  });
+
+  it("shows every line by its first syllable with staggered lines", () => {
+    expect(lateLines(layOut(backwards, { ...options, addStaggeredLines: true }))).toEqual([]);
   });
 });
 

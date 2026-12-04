@@ -108,7 +108,11 @@ export function giveWayToStoredPeriods(renders: VoiceTrackRender[]): void {
         (other) => other.fixedStart < slotted.fixedStart && other.fixedEnd > start,
       );
       if (before.length > 0) {
-        line.customDisplayStartTime = Math.max(...before.map((other) => other.fixedEnd));
+        // When times go backwards, a line before this one can end after this one's first syllable.
+        line.customDisplayStartTime = Math.min(
+          Math.max(...before.map((other) => other.fixedEnd)),
+          line.timestamp,
+        );
         line.startMoved = true;
       }
     }
@@ -209,10 +213,15 @@ function makeRoomToFadeOut(slotted: SlottedLine, lines: SlottedLine[], songEnd: 
     }))
     .filter((shown) => shown.start < wanted && shown.end > end);
   // A line already shown with this one, or with a stored start, stays where it is.
+  // When times go backwards, the midpoint can come after the other line's first syllable,
+  // and the other line still appears by then.
   const limits = inTheWay.map(({ other, start }) =>
     start < end || other.startStored
       ? start
-      : Math.max(start, (line.endTimestamp + other.line.timestamp) / 2),
+      : Math.max(
+          start,
+          Math.min((line.endTimestamp + other.line.timestamp) / 2, other.line.timestamp),
+        ),
   );
   const newEnd = Math.min(wanted, ...limits);
   if (newEnd <= end) {
