@@ -1,28 +1,145 @@
 // Buefy and other global style adjustments
-//
-// This @use must come before Buefy's, since Buefy's own scss does
-// `@use "bulma/sass/utilities/..."`.
-// Use Bulma 0.9 font stack
-$system-font-stack: BlinkMacSystemFont, -apple-system, "Segoe UI", Roboto, Oxygen, Ubuntu, "Fira Sans", "Droid Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
 
-@use "bulma/sass" with ($family-primary: $system-font-stack,
-    $family-secondary: $system-font-stack,
-    // purple, keeps turquoise's saturation/lightness (100%, 41%)
-    $primary: hsl(271, 100%, 41%));
-@use "buefy/src/scss/buefy";
+@use "buefy/dist/css/buefy";
+@use "./codeEditor";
 
-// Use Bulma 0.9 font weights
+// Buefy's palette from before Bulma 1. The `-invert` lightnesses (the text drawn
+// on the colour) stay fixed at Bulma's own defaults, so white has to be restated.
+// Primary is #7957d5. Keep in sync with SELECTION_COLOR in
+// lib/wavesurferPlugins/OpenEndedRegionPlugin.ts and the default primary in stores/settings.ts.
+:root {
+  --bulma-primary-h: 256.19deg;
+  --bulma-primary-s: 60%;
+  --bulma-primary-l: 58.8%;
+  --bulma-primary-rgb: 121, 87, 213;
+  --bulma-primary-invert-l: 100%;
+
+  --bulma-link-h: 256.19deg;
+  --bulma-link-s: 60%;
+  --bulma-link-l: 58.8%;
+  --bulma-link-rgb: 121, 87, 213;
+  --bulma-link-invert-l: 100%;
+
+  --bulma-info-h: 211.65deg;
+  --bulma-info-s: 87.9%;
+  --bulma-info-l: 51.4%;
+  --bulma-info-rgb: 22, 125, 240;
+  --bulma-info-invert-l: 100%;
+
+  --bulma-success-invert-l: 100%;
+
+  --bulma-warning-h: 44deg;
+  --bulma-warning-s: 100%;
+  --bulma-warning-l: 77%;
+  --bulma-warning-rgb: 255, 224, 138;
+
+  --bulma-danger-h: 348deg;
+  --bulma-danger-s: 86%;
+  --bulma-danger-l: 61%;
+  --bulma-danger-rgb: 241, 70, 104;
+  --bulma-danger-invert-l: 100%;
+}
+
+// Bulma 1 switched to an Inter-first stack and extrabold headings. It declares
+// the weight variables on the headings themselves, out of reach of :root.
+:root {
+  --bulma-family-primary:
+    BlinkMacSystemFont, -apple-system, "Segoe UI", "Roboto", "Oxygen", "Ubuntu", "Cantarell",
+    "Fira Sans", "Droid Sans", "Helvetica Neue", "Helvetica", "Arial", sans-serif;
+  --bulma-family-secondary: var(--bulma-family-primary);
+}
+
 .title,
 .subtitle {
-    --bulma-title-weight: var(--bulma-weight-semibold);
+  --bulma-title-weight: var(--bulma-weight-semibold);
 }
 
 .content {
-    --bulma-content-heading-weight: var(--bulma-weight-semibold);
+  --bulma-content-heading-weight: var(--bulma-weight-semibold);
+}
+
+// No CSS rule consumes --waveform-wave: WaveSurfer paints the waveform to a canvas,
+// so it has to be resolved to a literal colour in JS.
+// Dark mode keeps one colour across the whole region label,
+//  so the fill has to be dark enough to read white on: 5.5:1 at rgb(35, 113, 149).
+// Sadly, this doesn't affect audio players in Firefox.
+@mixin scheme-light {
+  color-scheme: light;
+
+  --waveform-wave: rgba(0, 0, 0, 0.1);
+  --region-fill: rgba(102, 209, 255, 1);
+  // A segment with no timing of its own, drawn where interpolation puts it.
+  --region-fill-hole: rgba(102, 209, 255, 0.35);
+  // Segments a lyric edit changed the timing of, in the danger and warning hues,
+  // darkened enough to stand out from both the waveform and the other regions.
+  // Segments a sync wasn't sure of are yellow, a hue no other region uses.
+  --region-review-lost: hsl(348deg, 86%, 55%);
+  --region-review-moved: hsl(32deg, 100%, 50%);
+  --region-review-doubtful: hsl(50deg, 100%, 47%);
+  --region-label-on-fill: black;
+  --region-label-on-waveform: var(--bulma-text-strong);
+}
+
+@mixin scheme-dark {
+  color-scheme: dark;
+
+  --waveform-wave: hsl(221deg, 14%, 53%);
+  --region-fill: rgb(35, 113, 149);
+  --region-fill-hole: rgba(35, 113, 149, 0.4);
+  --region-review-lost: hsl(348deg, 80%, 47%);
+  --region-review-moved: hsl(32deg, 100%, 36%);
+  --region-review-doubtful: hsl(50deg, 100%, 27%);
+  --region-label-on-fill: white;
+  --region-label-on-waveform: white;
+}
+
+:root {
+  @include scheme-light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    @include scheme-dark;
+  }
+}
+
+// Bulma's own layering: `[data-theme]` ties with `:root` on specificity,
+// so a forced theme only beats the media query by coming after it.
+[data-theme="light"] {
+  @include scheme-light;
+}
+
+[data-theme="dark"] {
+  @include scheme-dark;
 }
 
 // Icon sizing fix
 .icon svg {
-    width: 1em;
-    height: 1em;
+  width: 1em;
+  height: 1em;
+}
+
+// Messages lay their icon out as a Bulma media object, which top-aligns.
+.message-body .media {
+  align-items: center;
+}
+
+.icon {
+  vertical-align: middle;
+}
+
+// `middle` centres on the x-height, which sits low beside the capitalised labels.
+.b-tooltip .icon:has(> .fa-circle-question) {
+  position: relative;
+  top: calc((1ex - 1cap) / 2);
+}
+
+// Bulma already strips a button's own styling, so only the link colours and underline are missing.
+.link-button {
+  color: var(--bulma-link-text);
+}
+
+.link-button:hover {
+  color: var(--bulma-link-text-hover);
+  text-decoration: underline;
 }

@@ -1,14 +1,13 @@
 import json
 import tempfile
-import zipfile
 from io import BytesIO
 from pathlib import Path
 from unittest import mock
 
 import pytest
 from fastapi.testclient import TestClient
+from pytubefix import exceptions as pytube_exceptions
 
-import pytubefix as pytube
 from api.helpers import youtube_helper
 from api.main import app
 
@@ -30,7 +29,7 @@ class MockYouTubeStream:
         # Load stream info from fixture
         info_path = fixture_dir / "streams_info.json"
         if info_path.exists():
-            with open(info_path, "r") as f:
+            with open(info_path) as f:
                 streams_info = json.load(f)
                 self.__dict__.update(streams_info[stream_type])
 
@@ -76,6 +75,9 @@ class MockYouTubeStreams:
             return MockYouTubeStreamQuery("video", self.fixture_dir)
         return None
 
+    def get_audio_only(self):
+        return MockYouTubeStream("audio", self.fixture_dir)
+
 
 class MockYouTube:
     """Mock class for YouTube API."""
@@ -87,7 +89,7 @@ class MockYouTube:
 
         # Load metadata from fixture
         metadata_path = self.fixture_dir / "metadata.json"
-        with open(metadata_path, "r") as f:
+        with open(metadata_path) as f:
             metadata = json.load(f)
             self.__dict__.update(metadata)
 
@@ -104,12 +106,11 @@ def test_download_youtube_video_integration(youtube_url, youtube_fixture_dir):
     url = f"/download_video?url={youtube_url}"
 
     # Mock the YouTube class and zip helper to avoid file cleanup issues
-    with mock.patch("api.settings.SEPARATED_TRACKS_BUCKET", None), mock.patch(
-        "api.helpers.youtube_helper.pytube.YouTube"
-    ) as mock_youtube, mock.patch(
-        "api.helpers.zip_helper.create_zip_file"
-    ) as mock_create_zip:
-
+    with (
+        mock.patch("api.settings.SEPARATED_TRACKS_BUCKET", None),
+        mock.patch("api.helpers.youtube_helper.pytube.YouTube") as mock_youtube,
+        mock.patch("api.helpers.zip_helper.create_zip_file") as mock_create_zip,
+    ):
         # Configure the mock to use our fixture data
         mock_youtube.return_value = MockYouTube(
             youtube_url, fixture_dir=youtube_fixture_dir
@@ -168,52 +169,42 @@ def test_download_youtube_video_async_with_storage(youtube_url):
     url = f"/download_video?url={youtube_url}"
 
     # Mock the background task processing
-    with mock.patch(
-        "api.helpers.youtube_helper.process_youtube_download_background"
-    ) as mock_background_task, mock.patch(
-        "api.helpers.cloud_storage.fetch_completed_or_clear_error",
-        return_value=None,
-    ) as mock_cache_lookup:
+    with (
+        mock.patch(
+            "api.helpers.youtube_helper.process_youtube_download_background"
+        ) as mock_background_task,
+        mock.patch("api.settings.SEPARATED_TRACKS_BUCKET", "test-bucket"),
+    ):
+        response = client.get(url)
 
-        # Test with storage bucket configured
-        with mock.patch("api.settings.SEPARATED_TRACKS_BUCKET", "test-bucket"):
-            response = client.get(url)
+        # Should return JSON with polling URL
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/json"
 
-            # Should return JSON with polling URL
-            assert response.status_code == 200
-            assert response.headers["content-type"] == "application/json"
+        response_data = response.json()
+        assert "finishedDownloadURL" in response_data
+        expected_url = "https://storage.googleapis.com/test-bucket/downloaded_videos/gVw-wI1GeqI.zip"
+        assert response_data["finishedDownloadURL"] == expected_url
 
-            response_data = response.json()
-            assert "finishedDownloadURL" in response_data
-            expected_url = "https://storage.googleapis.com/test-bucket/downloaded_videos/gVw-wI1GeqI.zip"
-            assert response_data["finishedDownloadURL"] == expected_url
-
-            # Verify background task was called with correct parameters
-            mock_background_task.assert_called_once_with("gVw-wI1GeqI", youtube_url)
-
-            mock_cache_lookup.assert_called_once_with(
-                "gVw-wI1GeqI", folder="downloaded_videos"
-            )
+        # Verify background task was called with correct parameters
+        mock_background_task.assert_called_once_with("gVw-wI1GeqI", youtube_url)
 
 
-
-def test_download_youtube_video_serves_a_cached_zip():
-    """A finished zip in the cache is returned without downloading again."""
+def test_download_youtube_video_bot_detection_returns_400():
     client = TestClient(app)
-    youtube_url = "https://www.youtube.com/watch?v=gVw-wI1GeqI"
-    cached_url = "https://storage.googleapis.com/test-bucket/downloaded_videos/gVw-wI1GeqI.zip"
 
-    with mock.patch(
-        "api.helpers.youtube_helper.process_youtube_download_background"
-    ) as mock_background_task, mock.patch(
-        "api.helpers.cloud_storage.fetch_completed_or_clear_error",
-        return_value=cached_url,
-    ), mock.patch("api.settings.SEPARATED_TRACKS_BUCKET", "test-bucket"):
-        response = client.get(f"/download_video?url={youtube_url}")
+    with (
+        mock.patch("api.settings.SEPARATED_TRACKS_BUCKET", None),
+        mock.patch(
+            "api.helpers.youtube_helper.pytube.YouTube",
+            side_effect=pytube_exceptions.BotDetection("gVw-wI1GeqI"),
+        ),
+    ):
+        response = client.get("/download_video?url=https://youtu.be/gVw-wI1GeqI")
 
-    assert response.status_code == 200
-    assert response.json()["finishedDownloadURL"] == cached_url
-    mock_background_task.assert_not_called()
+    assert response.status_code == 400
+    assert "looked automated" in response.json()["detail"]
+
 
 def test_download_youtube_video_invalid_url():
     """Test that invalid YouTube URLs return 400 error."""
@@ -273,3 +264,22 @@ def test_process_youtube_download_background(
         assert "audio.mp4" in file_names
         assert "video.mp4" in file_names
         assert "metadata.json" in file_names
+
+
+@mock.patch("api.helpers.youtube_helper.write_async_error")
+def test_process_youtube_download_background_writes_pytubefix_errors(
+    mock_write_async_error,
+):
+    """The client polls until a zip or an error file appears, so every failure needs one."""
+    with mock.patch(
+        "api.helpers.youtube_helper.pytube.YouTube",
+        side_effect=pytube_exceptions.VideoPrivate("gVw-wI1GeqI"),
+    ):
+        youtube_helper.process_youtube_download_background(
+            "gVw-wI1GeqI", "https://youtu.be/gVw-wI1GeqI"
+        )
+
+    mock_write_async_error.assert_called_once()
+    message, filename = mock_write_async_error.call_args[0]
+    assert "private" in message
+    assert filename == "gVw-wI1GeqI"

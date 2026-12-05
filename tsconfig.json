@@ -1,29 +1,21 @@
 {
-    "compilerOptions": {
-        "target": "ES2022",
-        "sourceMap": true,
-        "skipLibCheck": true,
-        "strict": false,
-        "moduleResolution": "Bundler",
-        "esModuleInterop": true,
-        "module": "ES2022",
-        "noEmit": true,
-        "allowImportingTsExtensions": true,
-        "paths": {
-            "@/*": [
-                "./frontend/*",
-                "./frontend/lib/*"
-            ],
-            "@/lib/*": [
-                "./frontend/lib/*"
-            ]
-        },
-        "types": [
-            "vitest/globals",
-            "node",
-        ]
+  "compilerOptions": {
+    "target": "ES2022",
+    "strict": true,
+    "sourceMap": true,
+    "moduleResolution": "Bundler",
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "module": "ES2022",
+    "paths": {
+      "@/*": ["./frontend/*"],
+      "@/lib/*": ["./frontend/lib/*"]
     },
-    "vueCompilerOptions": {
-        "target": 3.5
-    }
+    "types": ["vitest/globals"]
+  },
+  "exclude": ["node_modules", "frontend/sw.ts"],
+  "vueCompilerOptions": {
+    "strictTemplates": true,
+    "target": 3.5
+  }
 }

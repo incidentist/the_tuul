@@ -3,8 +3,6 @@ Vite asset helper for FastAPI - replacement for django-vite functionality.
 """
 
 import json
-from pathlib import Path
-from typing import Dict, List, Optional
 
 from . import settings
 
@@ -17,10 +15,10 @@ class ViteAssets:
         self.manifest_path = (
             settings.BASE_DIR / "assets" / "bundles" / ".vite" / "manifest.json"
         )
-        self._manifest: Optional[Dict] = None
+        self._manifest: dict | None = None
 
     @property
-    def manifest(self) -> Dict:
+    def manifest(self) -> dict:
         """Load and cache the Vite manifest."""
         if self._manifest is None:
             try:
@@ -30,7 +28,7 @@ class ViteAssets:
                 self._manifest = {}
         return self._manifest
 
-    def get_asset_urls(self, entry_name: str) -> Dict[str, List[str]]:
+    def get_asset_urls(self, entry_name: str) -> dict[str, list[str]]:
         """Get CSS and JS URLs for a given entry point."""
         if entry_name not in self.manifest:
             return {"css": [], "js": []}
@@ -59,7 +57,7 @@ class ViteAssets:
     def _render_dev_tags(self, entry_name: str) -> str:
         """Render tags for development mode with Vite dev server."""
         return f"""
-    <script type="module" src="http://localhost:5173/bundles/{entry_name}"></script>"""
+    <script type="module" src="http://localhost:5173/{entry_name}"></script>"""
 
     def _render_prod_tags(self, entry_name: str) -> str:
         """Render tags for production mode with built assets."""
@@ -80,7 +78,7 @@ class ViteAssets:
     def render_hmr_client(self) -> str:
         """Render Vite HMR client for development."""
         if settings.DEBUG:
-            return '    <script type="module" src="http://localhost:5173/bundles/@vite/client"></script>'
+            return '    <script type="module" src="http://localhost:5173/@vite/client"></script>'
         return ""
 
 

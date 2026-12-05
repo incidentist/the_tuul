@@ -1,13 +1,15 @@
 import json
 import tempfile
-from pathlib import Path
-import structlog
 import urllib.error
+from pathlib import Path
 
 import pytubefix as pytube
+import structlog
+from pytubefix import exceptions as pytube_exceptions
 from pytubefix import extract
+
 from .. import settings
-from . import zip_helper, cloud_storage
+from . import cloud_storage, zip_helper
 
 logger = structlog.get_logger(__name__)
 
@@ -18,194 +20,94 @@ class YouTubeException(Exception):
     pass
 
 
-# Clients are tried in order until one produces a complete download.
-# YouTube rejects different clients for different videos: WEB_MUSIC serves the
-# music catalog, WEB/MWEB serve everything else, and the pytubefix default
-# (ANDROID_VR) currently fails bot detection on nearly all of them.
-YOUTUBE_CLIENTS = ("WEB_MUSIC", "WEB", "MWEB")
-
-
-def _proxy_options() -> dict[str, str] | None:
-    if not settings.TUUL_YOUTUBE_PROXY:
-        return None
-    logger.info("Using proxy for YouTube download")
-    return {
-        "http": settings.TUUL_YOUTUBE_PROXY,
-        "https": settings.TUUL_YOUTUBE_PROXY,
-    }
-
-
-def _clear_partial_downloads(song_files_dir: Path) -> None:
-    """Remove files left behind by a failed attempt.
-
-    pytubefix skips downloading when a file of matching size already exists, so
-    a partial file from one client can silently corrupt the next client's run.
-    """
-    for name in ("audio", "video"):
-        path = song_files_dir / name
-        if path.exists():
-            path.unlink()
-
-
-def _download_with_client(
-    youtube_url: str, song_files_dir: Path, client: str, proxy_options
-) -> tuple[dict[str, str], Path, Path]:
-    """Download audio and video using a single client.
-
-    Succeeds completely or raises. Downloads happen here rather than in the
-    caller because resolving stream metadata does not predict success -- some
-    clients list streams fine and only fail once the bytes are requested.
-    """
-    youtube = pytube.YouTube(youtube_url, client=client, proxies=proxy_options)
-    audio_stream = youtube.streams.filter(only_audio=True).first()
-    video_stream = youtube.streams.filter(only_video=True, res="1080p").first()
-    if not video_stream:
-        video_stream = youtube.streams.filter(only_video=True).first()
-
-    if not audio_stream:
-        raise ValueError("No audio stream found")
-    if not video_stream:
-        raise ValueError("No video stream found")
-
-    audio_path = audio_stream.download(str(song_files_dir), "audio")
-    video_path = video_stream.download(str(song_files_dir), "video")
-    logger.info("video_stream", video_stream=video_stream)
-
-    if not audio_path or not video_path:
-        raise ValueError("Failed to download streams")
-
-    return assemble_metadata(youtube), Path(audio_path), Path(video_path)
-
-
-def _raise_no_route_error(youtube_url: str, error: urllib.error.URLError):
-    """Re-raise a URLError as a YouTubeException with host diagnostics."""
-    is_no_route_error = False
-    if hasattr(error, "reason"):
-        if hasattr(error.reason, "errno") and error.reason.errno == 113:
-            is_no_route_error = True
-        elif str(error.reason).find("No route to host") != -1:
-            is_no_route_error = True
-
-    if is_no_route_error:
-        from urllib.parse import urlparse
-
-        host = urlparse(youtube_url).netloc
-        error_msg = f"No route to host - unable to reach: {host}"
-        logger.error(
-            "No route to host error",
-            unreachable_host=host,
-            using_proxy=bool(settings.TUUL_YOUTUBE_PROXY),
-            youtube_url=youtube_url,
-            error=str(error),
-        )
-        raise YouTubeException(error_msg) from error
-
-    raise YouTubeException(f"Network error accessing YouTube: {error}") from error
-
-
 def get_youtube_streams(
     youtube_url: str, song_files_dir: Path
 ) -> tuple[dict[str, str], Path, Path]:
     """Download audio and video streams from YouTube URL.
     Video has max resolution of 1080p.
     Return audio and video paths.
-
-    Tries each client in YOUTUBE_CLIENTS until one succeeds, since no single
-    client works for every video.
     """
-    proxy_options = _proxy_options()
-    failures: list[str] = []
-    last_error: Exception | None = None
 
-    for client in YOUTUBE_CLIENTS:
-        try:
-            result = _download_with_client(
-                youtube_url, song_files_dir, client, proxy_options
-            )
-            logger.info(
-                "youtube_download_client_succeeded",
-                client=client,
-                youtube_url=youtube_url,
-            )
-            return result
+    proxy_options = None
+    if settings.YOUTUBE_PROXY:
+        proxy_options = {
+            "http": settings.YOUTUBE_PROXY,
+            "https": settings.YOUTUBE_PROXY,
+        }
+        logger.info("Using proxy for YouTube download")
 
-        except urllib.error.HTTPError as e:
-            # An HTTP-level rejection (403, etc.) is per-client, not a dead
-            # network -- fall through like any other client failure below.
-            logger.info(
-                "youtube_download_client_failed",
-                client=client,
-                youtube_url=youtube_url,
-                error_type=type(e).__name__,
-                error=str(e),
-            )
-            failures.append(f"{client}: {type(e).__name__}")
-            last_error = e
-            _clear_partial_downloads(song_files_dir)
-
-        except urllib.error.URLError as e:
-            # A dead network will fail identically for every client, so stop
-            # rather than burning the remaining attempts on it.
-            _raise_no_route_error(youtube_url, e)
-
-        except Exception as e:
-            # pytubefix raises a wide variety of exceptions when YouTube rejects
-            # a client (BotDetection, SABRError, HTTPError, VideoUnavailable...).
-            # Record and try the next one.
-            logger.info(
-                "youtube_download_client_failed",
-                client=client,
-                youtube_url=youtube_url,
-                error_type=type(e).__name__,
-                error=str(e),
-            )
-            failures.append(f"{client}: {type(e).__name__}")
-            last_error = e
-            _clear_partial_downloads(song_files_dir)
-
-    logger.exception(
-        "youtube_stream_download_failed",
-        youtube_url=youtube_url,
-        error_type=type(last_error).__name__,
-        error=str(last_error),
-        clients_tried=failures,
-    )
-    raise YouTubeException(
-        f"Could not download from YouTube ({type(last_error).__name__}): "
-        f"{last_error} [tried {', '.join(failures)}]"
-    ) from last_error
-
-
-def _safe_attr(youtube: pytube.YouTube, name: str):
-    """Read a pytubefix metadata property, tolerating its bugs.
-
-    These properties parse YouTube's response on access (not at fetch time),
-    and pytubefix sometimes has unguarded key access that breaks on a
-    response shape it didn't anticipate (e.g. #description on some unlisted
-    videos). None of this metadata is essential -- don't let a parsing bug
-    in one field sink an otherwise-successful download.
-    """
     try:
-        return getattr(youtube, name)
-    except Exception as e:
-        logger.info(
-            "youtube_metadata_field_failed",
-            field=name,
-            error_type=type(e).__name__,
-            error=str(e),
-        )
-        return None
+        youtube = pytube.YouTube(youtube_url, proxies=proxy_options)
+        # The stream order is YouTube's, and it can list 48 kbps HE-AAC first.
+        audio_stream = youtube.streams.get_audio_only()
+        video_stream = youtube.streams.filter(only_video=True, res="1080p").first()
+        if not video_stream:
+            video_stream = youtube.streams.filter(only_video=True).first()
+
+        if not audio_stream:
+            raise ValueError("No audio stream found")
+        if not video_stream:
+            raise ValueError("No video stream found")
+
+        audio_path = audio_stream.download(str(song_files_dir), "audio")
+        video_path = video_stream.download(str(song_files_dir), "video")
+        logger.info("video_stream", video_stream=video_stream)
+
+        if not audio_path or not video_path:
+            raise ValueError("Failed to download streams")
+
+        return assemble_metadata(youtube), Path(audio_path), Path(video_path)
+
+    except pytube_exceptions.BotDetection as e:
+        logger.error("youtube_bot_detection", youtube_url=youtube_url, error=str(e))
+        raise YouTubeException(
+            "YouTube refused the download because it looked automated. Try again later."
+        ) from e
+    except pytube_exceptions.PytubeFixError as e:
+        logger.error("youtube_download_error", youtube_url=youtube_url, error=str(e))
+        raise YouTubeException(str(e)) from e
+    except urllib.error.URLError as e:
+        # Check if this is a "No route to host" error (errno 113)
+        is_no_route_error = False
+        if hasattr(e, "reason") and (
+            (hasattr(e.reason, "errno") and e.reason.errno == 113)
+            or str(e.reason).find("No route to host") != -1
+        ):
+            is_no_route_error = True
+
+        if is_no_route_error:
+            # Try to extract host information from the error
+            host = "unknown host"
+            error_str = str(e)
+
+            # Extract from the original YouTube URL as fallback
+            from urllib.parse import urlparse
+
+            parsed_url = urlparse(youtube_url)
+            host = parsed_url.netloc
+
+            error_msg = f"No route to host - unable to reach: {host}"
+            logger.error(
+                "No route to host error",
+                unreachable_host=host,
+                using_proxy=bool(settings.YOUTUBE_PROXY),
+                youtube_url=youtube_url,
+                error=error_str,
+            )
+            raise YouTubeException(error_msg) from e
+        else:
+            raise YouTubeException(f"Network error accessing YouTube: {e}") from e
 
 
 def assemble_metadata(youtube: pytube.YouTube) -> dict[str, str]:
     metadata = {
-        "title": _safe_attr(youtube, "title"),
-        "author": _safe_attr(youtube, "author"),
-        "length": _safe_attr(youtube, "length"),
-        "rating": _safe_attr(youtube, "rating"),
-        "views": _safe_attr(youtube, "views"),
-        "keywords": _safe_attr(youtube, "keywords"),
-        "description": _safe_attr(youtube, "description"),
+        "title": youtube.title,
+        "author": youtube.author,
+        "length": youtube.length,
+        "rating": youtube.rating,
+        "views": youtube.views,
+        "keywords": youtube.keywords,
+        "description": youtube.description,
         # **youtube.metadata,
     }
     return metadata
@@ -277,25 +179,4 @@ def process_youtube_download_background(video_id: str, youtube_url: str):
             youtube_url=youtube_url,
             error=str(e),
         )
-        _write_async_error_safely(str(e), video_id)
-    except Exception as e:
-        # Anything else (zip creation, metadata, GCS upload) must still produce an
-        # error file, or the client polls the missing zip forever.
-        logger.exception(
-            "youtube_download_failed_unexpectedly",
-            video_id=video_id,
-            youtube_url=youtube_url,
-            error_type=type(e).__name__,
-            error=str(e),
-        )
-        _write_async_error_safely(
-            f"Unexpected error downloading video ({type(e).__name__}): {e}", video_id
-        )
-
-
-def _write_async_error_safely(error_message: str, video_id: str):
-    """Write the error file, logging (not raising) if that itself fails."""
-    try:
-        write_async_error(error_message, video_id)
-    except Exception:
-        logger.exception("youtube_error_upload_failed", video_id=video_id)
+        write_async_error(str(e), video_id)

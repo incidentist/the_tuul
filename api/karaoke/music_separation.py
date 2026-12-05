@@ -1,18 +1,20 @@
-import base64
 import json
 import logging
 import subprocess
+import tempfile
+import traceback
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-import httpx2 as httpx
-
 from api import settings
+from api.karaoke import audio_input, gpu, loudness, separation_progress
+from api.karaoke.separation_progress import ProgressCallback
 
 """
 Music Separation Module
 
-This module provides multiple methods for separating audio tracks into vocals and accompaniment:
+This module provides two methods for separating audio tracks into vocals and accompaniment:
 
 1. **API Method** (_split_song_api): Uses the audio-separator Python library directly
    - Fastest for development and testing
@@ -24,55 +26,27 @@ This module provides multiple methods for separating audio tracks into vocals an
    - Consistent with production deployment patterns
    - Requires audio-separator CLI to be installed
 
-3. **Compose Provider Method** (_split_song_compose_provider): Calls a separator
-   server that a Docker Compose provider runs as a *host* process
-   - The separator runs outside the container, so it can reach the host GPU
-     (on macOS, onnxruntime's CoreML execution provider). Linux containers
-     cannot reach Metal at all, so in-container separation is always CPU-bound.
-   - The provider in infra/compose-separation-provider/ starts the host process and emits
-     a `setenv` message; Compose injects the result as SEPARATOR_URL into any
-     service that `depends_on` it.
-   - See compose.host-gpu.yaml.
-
-4. **Modal API Method** (_split_song_modal_api): Submits the song to an
-   audio-separator deployment on Modal and polls until it is done
-   - Modal scales out GPU containers itself, so like the Compose provider this
-     is not queued locally.
-   - Set SEPARATOR_MODAL_API_URL to the deployment's URL.
-
-The main split_song() function selects the method based on the `method` parameter.
+split_song() runs whichever method it is given.
 """
 
-MODELS_DIR = Path(__file__).parent.parent / "pretrained_models"
 DEFAULT_MODEL = "UVR_MDXNET_KARA_2.onnx"
 
 AVAILABLE_MODELS = [
     "UVR_MDXNET_KARA_2.onnx",  # Keeps background vocals
-    # "model_mel_band_roformer_ep_3005_sdr_11.4360.ckpt",
     "UVR-MDX-NET-Inst_HQ_3.onnx",  # Removes background vocals
+    # High-quality karaoke Roformers (keep backing vocals). Much slower than MDX-Net,
+    # which a GPU makes up for.
+    "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt",
+    "mel_band_roformer_karaoke_becruily.ckpt",
+    # BS-Roformer instrumental (removes backing vocals). Highest reported SDR overall,
+    # and the heaviest of the bunch.
+    "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
 ]
-
-# How long to wait to connect to the separator server. Separation itself can
-# take hours to come back (see settings.SEPARATOR_TIMEOUT_SECONDS), but a
-# server that is up accepts the connection immediately.
-SEPARATOR_CONNECT_TIMEOUT_SECONDS = 10
 
 
 class SeparationMethod(Enum):
     API = "api"
     CLI = "cli"
-    COMPOSE_PROVIDER = "compose_provider"
-    MODAL_API = "modal_api"
-
-    @property
-    def runs_in_process(self) -> bool:
-        """Whether this method separates in the calling process, as opposed to
-        handing the work to a separator server that queues it itself."""
-        return self in (SeparationMethod.API, SeparationMethod.CLI)
-
-
-class SeparationError(RuntimeError):
-    """Raised when separation fails and there is no usable result."""
 
 
 def _validate_model(model_name: str) -> None:
@@ -83,48 +57,88 @@ def _validate_model(model_name: str) -> None:
         )
 
 
-def _get_output_paths(song_dir: Path) -> tuple[Path, Path]:
-    """Get the expected output file paths for vocals and accompaniment."""
-    vocals_path = song_dir / "vocals.wav"
-    accompaniment_path = song_dir / "accompaniment.wav"
-    return accompaniment_path, vocals_path
+@dataclass(frozen=True)
+class SeparationResult:
+    accompaniment: Path
+    vocals: Path
+
+
+def get_output_paths(song_dir: Path) -> SeparationResult:
+    """Return the paths a separation into song_dir is expected to produce.
+
+    The one place the output names are spelled.
+    """
+    extension = settings.SEPARATION_OUTPUT_FORMAT
+    return SeparationResult(
+        accompaniment=song_dir / f"accompaniment.{extension}",
+        vocals=song_dir / f"vocals.{extension}",
+    )
 
 
 def _split_song_api(
-    songfile: Path, song_dir: Path, model_name: str
-) -> tuple[Path, Path]:
+    songfile: Path,
+    song_dir: Path,
+    model_name: str,
+    on_progress: ProgressCallback | None = None,
+) -> SeparationResult:
     """Split song using the audio_separator Python API."""
-    try:
-        from audio_separator.separator import Separator
-    except ModuleNotFoundError as e:
-        logging.error(e)
-        logging.warning(
-            "audio_separator not found. I assume we're testing. Gonna use the original song."
-        )
-        return songfile.rename(
-            song_dir.joinpath("accompaniment.wav")
-        ), song_dir.joinpath("vocals.wav")
-
-    separator = Separator(
-        output_dir=str(song_dir),
-        model_file_dir=str(MODELS_DIR),
-    )
-
-    separator.load_model(model_name)
-
     output_names = {
         "Vocals": "vocals",
         "Instrumental": "accompaniment",
     }
 
-    separator.separate(str(songfile), output_names)
+    # Opened before the import: pulling in torch and building the separator take seconds of their own,
+    # and the stage is what the client shows meanwhile.
+    with (
+        separation_progress.reporting(on_progress) as progress,
+        tempfile.TemporaryDirectory(dir=song_dir) as conversion_dir,
+    ):
+        if audio_input.needs_conversion(songfile):
+            progress.stage(separation_progress.CONVERTING_STAGE)
+            songfile = audio_input.to_flac(songfile, Path(conversion_dir))
 
-    return _get_output_paths(song_dir)
+        progress.stage(separation_progress.LOADING_STAGE)
+        try:
+            _run_separator(songfile, song_dir, model_name, output_names, progress)
+        except BaseException as e:
+            # The traceback's frames keep the separator, and its model on the GPU, alive.
+            traceback.clear_frames(e.__traceback__)
+            raise
+        finally:
+            gpu.release_memory()
+
+    return get_output_paths(song_dir)
+
+
+def _run_separator(
+    songfile: Path,
+    song_dir: Path,
+    model_name: str,
+    output_names: dict[str, str],
+    progress: separation_progress._Tracker,
+) -> None:
+    """Load the model and separate the song with it.
+
+    A function of its own so that the separator is unreferenced once it returns.
+    """
+    from audio_separator.separator import Separator
+
+    separator = Separator(
+        output_dir=str(song_dir),
+        model_file_dir=str(settings.MODELS_DIR),
+        output_format=settings.SEPARATION_OUTPUT_FORMAT,
+    )
+    separator.load_model(model_name)
+
+    progress.stage(separation_progress.READING_STAGE)
+    # separate() logs and swallows any exception, a cancellation included,
+    # and returns as if it had written the stems.
+    separator._separate_file(str(songfile), output_names)
 
 
 def _split_song_cli(
     songfile: Path, song_dir: Path, model_name: str
-) -> tuple[Path, Path]:
+) -> SeparationResult:
     """Split song using the audio-separator command-line tool."""
     output_names = {
         "Vocals": "vocals",
@@ -137,9 +151,11 @@ def _split_song_cli(
         "--output_dir",
         str(song_dir),
         "--model_file_dir",
-        str(MODELS_DIR),
+        str(settings.MODELS_DIR),
         "--model_filename",
         model_name,
+        "--output_format",
+        settings.SEPARATION_OUTPUT_FORMAT,
         "--custom_output_names",
         json.dumps(output_names),
     ]
@@ -156,131 +172,7 @@ def _split_song_cli(
         )
         raise
 
-    return _get_output_paths(song_dir)
-
-
-def _split_song_http(
-    songfile: Path, song_dir: Path, model_name: str, base_url: str
-) -> tuple[Path, Path]:
-    """Split song by POSTing it to a separator server at `base_url`.
-
-    The server runs separations one at a time, so this can wait behind a long
-    queue before the response comes back.
-
-    Raises SeparationError if the server is unreachable, its queue is full, or
-    it reports failure.
-    """
-    audio_base64 = base64.b64encode(songfile.read_bytes()).decode("utf-8")
-
-    request_data = {
-        "model_name": model_name,
-        "audio_base64": audio_base64,
-        "filename": songfile.name,
-    }
-
-    try:
-        with httpx.Client() as client:
-            response = client.post(
-                f"{base_url.rstrip('/')}/separate",
-                json=request_data,
-                timeout=httpx.Timeout(
-                    settings.SEPARATOR_TIMEOUT_SECONDS,
-                    connect=SEPARATOR_CONNECT_TIMEOUT_SECONDS,
-                ),
-            )
-            if response.status_code == 503:
-                raise SeparationError(
-                    f"Separator server at {base_url} is busy: its queue is full"
-                )
-            response.raise_for_status()
-    except httpx.HTTPError as e:
-        raise SeparationError(
-            f"Separator server at {base_url} is unreachable: {e}"
-        ) from e
-
-    result = response.json()
-
-    if not result.get("success"):
-        raise SeparationError(
-            f"Separator server reported failure: {result.get('error', 'Unknown error')}"
-        )
-
-    accompaniment_path, vocals_path = _get_output_paths(song_dir)
-    vocals_path.write_bytes(base64.b64decode(result["vocals_base64"]))
-    accompaniment_path.write_bytes(base64.b64decode(result["accompaniment_base64"]))
-
-    return accompaniment_path, vocals_path
-
-
-def _split_song_compose_provider(
-    songfile: Path, song_dir: Path, model_name: str
-) -> tuple[Path, Path]:
-    """Split song using the separator host process started by the Compose provider.
-
-    Compose injects SEPARATOR_URL into this service because it declares
-    `depends_on` the provider service. There is deliberately no fallback to
-    in-process separation: the point of the provider is host GPU access, and
-    quietly separating on the container's CPU instead would hide a broken
-    provider behind a much slower result.
-    """
-    if not settings.SEPARATOR_URL:
-        raise SeparationError(
-            "SEPARATOR_URL is not set. The separator is started by the Compose "
-            "provider in infra/compose-separation-provider/; make sure this "
-            "service declares "
-            "`depends_on: [separator]` and that you are running with "
-            "compose.host-gpu.yaml layered on compose.yaml."
-        )
-
-    return _split_song_http(songfile, song_dir, model_name, settings.SEPARATOR_URL)
-
-
-def _split_song_modal_api(
-    songfile: Path, song_dir: Path, model_name: str
-) -> tuple[Path, Path]:
-    """Split song using the audio-separator deployment on Modal.
-
-    Like the Compose provider, there is no fallback to in-process separation:
-    that would run outside the local queue and hide a broken deployment.
-    """
-    if not settings.SEPARATOR_MODAL_API_URL:
-        raise SeparationError(
-            "SEPARATOR_MODAL_API_URL must be set to use the modal_api separation method."
-        )
-
-    from audio_separator.remote import AudioSeparatorAPIClient
-
-    api_client = AudioSeparatorAPIClient(
-        settings.SEPARATOR_MODAL_API_URL, logging.getLogger(__name__)
-    )
-
-    try:
-        result = api_client.separate_audio_and_wait(
-            str(songfile),
-            model=model_name,
-            timeout=settings.SEPARATOR_MODAL_TIMEOUT_SECONDS,
-            poll_interval=5,
-            download=True,
-            output_dir=str(song_dir),
-            output_format="wav",
-            custom_output_names={
-                "Vocals": "vocals",
-                "Instrumental": "accompaniment",
-            },
-        )
-    except Exception as e:
-        raise SeparationError(f"Modal separation request failed: {e}") from e
-
-    if result.get("status") != "completed":
-        raise SeparationError(
-            f"Modal separation failed: {result.get('error', 'Unknown error')}"
-        )
-
-    accompaniment_path, vocals_path = _get_output_paths(song_dir)
-    if not vocals_path.exists() or not accompaniment_path.exists():
-        raise SeparationError("Modal separation finished but its output files are missing")
-
-    return accompaniment_path, vocals_path
+    return get_output_paths(song_dir)
 
 
 def split_song(
@@ -288,42 +180,38 @@ def split_song(
     song_dir: Path,
     model_name: str = DEFAULT_MODEL,
     method: SeparationMethod = SeparationMethod.API,
-) -> tuple[Path, Path]:
+    on_progress: ProgressCallback | None = None,
+) -> SeparationResult:
     """
     Split song into instrumental and vocal tracks.
-    Returns paths to accompaniment and vocal tracks.
+    Returns the paths to the accompaniment and vocal tracks.
+    The accompaniment is scaled to be as loud as the song.
 
     Args:
         songfile: Path to the input audio file
         song_dir: Directory to save the separated tracks
         model_name: Name of the separation model to use
         method: SeparationMethod enum value
+        on_progress: Called with (fraction, stage) as the separation advances.
+            Only the API method reports. The CLI does its work in a process
+            that carries no progress back.
     """
     _validate_model(model_name)
 
     if method == SeparationMethod.API:
-        accompaniment_path, vocals_path = _split_song_api(
-            songfile, song_dir, model_name
-        )
+        result = _split_song_api(songfile, song_dir, model_name, on_progress)
     elif method == SeparationMethod.CLI:
-        accompaniment_path, vocals_path = _split_song_cli(
-            songfile, song_dir, model_name
-        )
-    elif method == SeparationMethod.COMPOSE_PROVIDER:
-        accompaniment_path, vocals_path = _split_song_compose_provider(
-            songfile, song_dir, model_name
-        )
-    elif method == SeparationMethod.MODAL_API:
-        accompaniment_path, vocals_path = _split_song_modal_api(
-            songfile, song_dir, model_name
-        )
+        result = _split_song_cli(songfile, song_dir, model_name)
     else:
         raise ValueError(
-            f"Invalid method '{method}'. Must be one of: "
-            f"{', '.join(m.name for m in SeparationMethod)}"
+            f"Invalid method '{method}'. Must be SeparationMethod.API or SeparationMethod.CLI"
         )
 
+    if on_progress:
+        on_progress(1.0, separation_progress.MATCHING_VOLUME_STAGE)
+    loudness.match(result.accompaniment, songfile)
+
     logging.info(
-        f"Got vocals: {vocals_path.name}, Accompaniment: {accompaniment_path.name}"
+        f"Got vocals: {result.vocals.name}, Accompaniment: {result.accompaniment.name}"
     )
-    return accompaniment_path, vocals_path
+    return result

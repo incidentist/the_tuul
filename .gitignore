@@ -1,7 +1,19 @@
 .DS_Store
+# JetBrains project configuration
+.idea
+.vscode
 __pycache__
-# pretrained_models
+.venv
+# Model binaries, downloaded on first use by audio-separator and torchaudio.
+# See README "Credits" for sources. Keep metadata JSONs/YAMLs tracked so we
+# don't have to rebuild them on a clean clone.
+api/pretrained_models/*.onnx
+api/pretrained_models/*.ckpt
+api/pretrained_models/*.pth
+api/pretrained_models/*.safetensors
+api/pretrained_models/mms_fa/
 songs/
+tests/song_files/
 node_modules/
 api/static-build
 api/staticroot/
@@ -13,6 +25,10 @@ api/assets/bundles/
 test-results/
 playwright-report/
 google-application-credentials.json
-
-# Mise
-mise.local.toml
+# Intermediate frames for scripts/capture-gifs.mjs
+.gif-frames/
+# Per-deployment files kept out of git, such as the custom intro.
+/local/*
+!/local/.gitkeep
+# Specs stay local.
+/docs/specs/

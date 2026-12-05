@@ -1,23 +1,33 @@
-# Only what the Dockerfile COPYs is needed; everything else just slows the
-# build context upload.
 .git
+.github
+.gitignore
+.idea
+.vscode
+.claude
+.devcontainer
+__pycache__
 .venv
-node_modules
-**/__pycache__
-.mypy_cache
 .pytest_cache
-dist
-playwright-report
-test-results
-songs
-test_songs
-buggy_songs
-research
-api/assets/bundles
+.mypy_cache
+node_modules
 .env
 google-application-credentials.json
-# Gitignored build/dev output under api/, which `COPY api api` would otherwise
-# pick up (~300MB).
-api/staticroot
-api/static-build
+# Weights are auto-downloaded on first use and live in the pretrained-models volume.
+api/pretrained_models/*.onnx
+api/pretrained_models/*.ckpt
+api/pretrained_models/*.pth
+api/pretrained_models/*.safetensors
+api/pretrained_models/mms_fa/
+# Built by the frontend-builder stage.
+# A host copy here would leave orphan bundles alongside it in the image.
+api/assets/bundles
 api/assets/dev
+api/static-build
+api/staticroot
+docs
+tests
+test-results
+playwright-report
+songs
+.gif-frames
+local

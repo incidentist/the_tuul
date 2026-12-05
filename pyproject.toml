@@ -1,98 +1,70 @@
 [project]
 name = "the_tuul"
-version = "0.21.1"
+version = "1.2.0"
 description = "Create a good-enough karaoke track for any song in about 10 minutes"
 authors = [{ name = "Dan Kurtz", email = "andfurthermore@gmail.com" }]
 license = "MIT"
 requires-python = ">=3.13,<3.14"
 dependencies = [
-    "audio-separator>=0.44.5,<0.45.0",
-    # audio-separator imports audioread (via uvr_lib_v5.spec_utils) but does not
-    # declare it; it used to arrive transitively through librosa, which no
-    # longer depends on it. Without this, `import audio_separator` raises
-    # ModuleNotFoundError -- which _split_song_api catches, silently returning
-    # UNSEPARATED audio. Declare it ourselves until upstream does.
-    "audioread>=3.0.0",
-    # audio-separator depends on librosa without a ceiling, but calls
-    # librosa.get_duration(filename=...), a keyword librosa 1.0 removed. Left
-    # unpinned, uv resolves 1.0.0 and every separation dies with
-    # "get_duration() got an unexpected keyword argument 'filename'". Cap it
-    # until audio-separator moves to the `path=` spelling.
-    "librosa<1.0",
-    "pytubefix>=11.3.0,<12.0.0",
-    "google-cloud-storage>=3.13.0,<4.0.0",
-    "fastapi[standard]>=0.141.1,<0.142.0",
-    "gunicorn>=26.0.0,<27.0.0",
-    "structlog>=26.1.0,<27.0.0",
-    "httpx2>=2.9.1,<3.0.0",
+    "pytubefix>=11.3.0,<12",
+    "google-cloud-storage>=3.10.1,<4",
+    "fastapi[standard]>=0.136.1,<0.137",
+    "gunicorn>=26.0.0,<27",
+    "structlog>=25.5.0,<26",
+    # Not only audio-separator's: karaoke/separation_progress.py substitutes tqdm to
+    # read the inference loop, so it is needed wherever the web tier runs.
+    "tqdm>=4.67.1,<5",
 ]
-
-[project.scripts]
-separator-daemon = "api.run_separator_daemon:main"
 
 [dependency-groups]
-# Exactly one of `cpu` / `cuda` is installed; they pick which torch and
-# onnxruntime wheels audio-separator runs on. `cpu` is a default group, so a
-# plain `uv sync` gets it; for CUDA use `uv sync --no-default-groups --group cuda`.
-#
-# This matters for image size. PyPI's Linux torch wheel depends on the whole
-# CUDA stack (cuDNN, cuBLAS, NCCL...), several GB that a CPU-only box never
-# touches. The sources below pull torch from PyTorch's own CPU or CUDA index
-# instead.
-#
-# On macOS both groups resolve to PyPI's torch and plain onnxruntime, which
-# ships CoreMLExecutionProvider -- the Apple GPU/ANE path. audio-separator
-# autodetects at runtime (setup_torch_device) and picks CUDA, then CoreML, then
-# DirectML, falling back to CPU if none are present.
-cpu = [
-    "torch>=2.13.0,<2.14.0",
-    # Pulled in by onnx2torch. It must come from the same index as torch: PyPI's
-    # build against CPU torch fails at import with
-    # "operator torchvision::nms does not exist".
-    "torchvision>=0.28.0,<0.29.0",
-    # audio-separator[cpu] only pulls onnxruntime on macOS, leaving Linux with
-    # no ONNX runtime at all, so name it ourselves.
-    "onnxruntime>=1.29.0,<2.0.0",
+# Everything torch, for separating and syncing. Optional because a deployment that
+# runs both on another host has no use for 3.5 GB of it, and because the web tier
+# under the subprocess backends never imports it either.
+ml = [
+    "audio-separator[cpu]>=0.44.2,<0.45",
+    # Held at the minor this tree has separated with. audio-separator 0.44 asks only
+    # for >=2.3, which resolves seven releases past anything it was tested against.
+    "torch~=2.7.1",
+    "torchvision~=0.22.1",
+    "torchaudio~=2.7.1",
+    "uroman>=1.3.1.1,<2",
 ]
-cuda = [
-    "torch>=2.13.0,<2.14.0",
-    "torchvision>=0.28.0,<0.29.0",
-    # CUDA 13 build; its cuda/cudnn extras are the same nvidia-* wheels torch
-    # cu130 pulls, so the two share one CUDA userspace.
-    "onnxruntime-gpu[cuda,cudnn]>=1.30.0,<1.31.0; sys_platform != 'darwin'",
-    "onnxruntime>=1.29.0,<2.0.0; sys_platform == 'darwin'",
-]
-
-dev = ["black>=26.5.1,<27.0.0", "pytest>=9.1.1,<10.0.0", "mypy>=2.3.0,<3.0.0"]
+modal = ["modal>=1.5.5,<2"]
+dev = ["pytest>=9.0.3,<10", "mypy>=2.1.0,<3", "ruff>=0.16.7,<0.17"]
 
 [tool.uv]
 package = false
-default-groups = ["dev", "cpu"]
-conflicts = [[{ group = "cpu" }, { group = "cuda" }]]
 
-[tool.uv.sources]
-torch = [
-    { index = "pytorch-cpu", group = "cpu", marker = "sys_platform != 'darwin'" },
-    { index = "pytorch-cu130", group = "cuda", marker = "sys_platform != 'darwin'" },
-]
-torchvision = [
-    { index = "pytorch-cpu", group = "cpu", marker = "sys_platform != 'darwin'" },
-    { index = "pytorch-cu130", group = "cuda", marker = "sys_platform != 'darwin'" },
-]
-
+# Only packages naming this index use it, so nothing else moves. Every torch
+# package has to name it or the CUDA build returns through another one.
 [[tool.uv.index]]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
-[[tool.uv.index]]
-name = "pytorch-cu130"
-url = "https://download.pytorch.org/whl/cu130"
-explicit = true
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchvision = { index = "pytorch-cpu" }
+torchaudio = { index = "pytorch-cpu" }
 
 [tool.pytest.ini_options]
 minversion = "7.0"
 testpaths = ["tests/api"]
+markers = [
+    "network: reaches a live third-party service. Deselected by default, run with `pytest -m network`.",
+]
+# These tests fail on YouTube's schedule rather than ours, so a red suite would
+# stop meaning anything.
+addopts = "-m 'not network'"
 pythonpath = [".", "api"]
+
+[tool.ruff]
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+# E501: the formatter already wraps code; what is left is long strings and comments.
+# B008: FastAPI declares dependencies as argument defaults (File(), Depends()).
+ignore = ["E501", "B008"]
 
 [tool.mypy]

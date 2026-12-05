@@ -1,17 +1,21 @@
-import { library } from '@fortawesome/fontawesome-svg-core';
-import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome';
+import { library } from "@fortawesome/fontawesome-svg-core";
+import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 
 // Import only the specific icons we need
 import {
+  faBars,
   faDownload,
   faCopy,
   faUpload,
   faTrashCan,
   faFileAudio,
+  faFolderOpen,
   // faLoader, // This icon doesn't exist in FontAwesome
   faCircleQuestion,
   faAngleDown,
+  faAngleLeft,
   faAngleRight,
+  faFlag,
   faCircleDollarToSlot,
   faBlender,
   faCircleExclamation,
@@ -27,27 +31,43 @@ import {
   faPlus,
   faSpinner,
   faWandMagicSparkles,
-} from '@fortawesome/free-solid-svg-icons';
+  faArrowRotateLeft,
+  faArrowRotateRight,
+  faPenToSquare,
+  faSun,
+  faMoon,
+  faCircleHalfStroke,
+  faSliders,
+  faEraser,
+  faPlay,
+  faPause,
+  faExpand,
+  faCompress,
+  faShapes,
+} from "@fortawesome/free-solid-svg-icons";
 
 // Import from brands
-import {
-  faGithub
-} from '@fortawesome/free-brands-svg-icons';
+import { faGithub } from "@fortawesome/free-brands-svg-icons";
 
 // Add only the imported icons to the library
 library.add(
   // Solid icons
+  faBars,
   faDownload,
   faCopy,
   faUpload,
   faTrashCan,
   faFileAudio,
+  faFolderOpen,
   // faLoader,
   faCircleQuestion,
   faAngleDown,
+  faAngleLeft,
   faAngleRight,
+  faFlag,
   faCircleDollarToSlot,
   faBlender,
+  faPenToSquare,
   faCircleExclamation,
   faCircleInfo,
   faAlignLeft,
@@ -61,9 +81,21 @@ library.add(
   faPlus,
   faSpinner,
   faWandMagicSparkles,
+  faArrowRotateLeft,
+  faArrowRotateRight,
+  faSun,
+  faMoon,
+  faCircleHalfStroke,
+  faSliders,
+  faEraser,
+  faPlay,
+  faPause,
+  faExpand,
+  faCompress,
+  faShapes,
 
   // Brand icons
-  faGithub
+  faGithub,
 );
 
 export default FontAwesomeIcon;

@@ -1,39 +1,18 @@
-import type { RegisteredModelName } from "web-audio-separation";
-
 export enum CreationPhase {
-    NotStarted,
-    SeparatingVocals,
-    CreatingVideo,
+  NotStarted,
+  SeparatingVocals,
+  CreatingVideo,
 }
 
-/**
- * The model name the backend accepts (see AVAILABLE_MODELS in
- * api/karaoke/music_separation.py). This is the wire and storage format;
- * everywhere else, pass a SeparationModel around instead.
- */
-export type SeparationModelId = "UVR_MDXNET_KARA_2.onnx" | "UVR-MDX-NET-Inst_HQ_3.onnx";
+export type SeparationModel =
+  | "UVR_MDXNET_KARA_2.onnx"
+  | "UVR-MDX-NET-Inst_HQ_3.onnx"
+  | "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt"
+  | "mel_band_roformer_karaoke_becruily.ckpt"
+  | "model_bs_roformer_ep_317_sdr_12.9755.ckpt";
 
-export interface SeparationModel {
-    id: SeparationModelId;
-    label: string;
-    /**
-     * The web-audio-separation registry key, for when separation runs in the
-     * browser (see chooseSeparationMethod in lib/audioSeparation.ts).
-     */
-    modelName: RegisteredModelName;
-    keepsBackingVocals: boolean;
-}
+export type TrackKind = "backing" | "vocals";
 
-export enum SeparationPhase {
-    LoadingModel = "loading-model",
-    Separating = "separating",
-    WritingOutput = "writing-output",
-}
-
-export interface SeparationProgress {
-    phase: SeparationPhase;
-    /** 0 to 1, or null when the phase's progress is unknown (indeterminate). */
-    fraction: number | null;
-}
-
-export type SeparationProgressCallback = (progress: SeparationProgress) => void;
+// Where a backing and vocal pair came from: a separation model, or one file the user uploaded
+// or a folder held outside a model's pair. A file's source names its kind and file name.
+export type TrackSource = SeparationModel | `file:${TrackKind}/${string}`;

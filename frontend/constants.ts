@@ -2,45 +2,73 @@
 export const API_HOSTNAME = import.meta.env.TUUL_API_HOSTNAME || "";
 export const DONATE_URL = import.meta.env.TUUL_DONATE_URL || "";
 
-// Forces separation onto the server (POST /separate_track) on every device.
-// When false, desktops separate in the browser via web-audio-separation and
-// mobile devices still use the server (see chooseSeparationMethod).
-export const USE_REMOTE_SEPARATION = import.meta.env.TUUL_USE_REMOTE_SEPARATION === "true";
-console.info("USE_REMOTE_SEPARATION:", USE_REMOTE_SEPARATION);
+/**
+ * The largest song the server accepts for separation, in bytes, or Infinity if the page does not say.
+ * The server renders it into the page, so it is read from there rather than baked into the bundle.
+ */
+export function maxUploadBytes(): number {
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="tuul-max-upload-bytes"]');
+  return Number(meta?.content) || Infinity;
+}
 
-export const KEY_CODES = {
-  SPACEBAR: 32, // code: "Space"
-  ENTER: 13, // code: "Enter"
-};
+/**
+ * The app's name, from the APP_NAME setting the server renders into the page.
+ */
+export function appName(): string {
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="tuul-app-name"]');
+  return meta?.content || "Le Toul";
+}
 
 export const LYRIC_MARKERS = {
   SEGMENT_START: 1,
   SEGMENT_END: 2,
 };
 
-export const VIDEO_SIZE = {
-  width: 400,
-  height: 320
+// The ASS script canvas, i.e. the PlayResX/PlayResY we declare in the subtitle header.
+// libass scales this canvas to whatever size the output frame is, so every subtitle coordinate we
+// compute (line Y positions, voice lanes) is in these units and NOT in output pixels. This must stay
+// in sync with the header written by renderAssDocument: laying out against a different height than
+// we declare puts the text off-centre and can push the lowest lane off the bottom of the frame.
+//
+// 16:9, to match every frame size in RESOLUTIONS (lib/timing.ts). libass takes the font scale
+// from PlayResY alone and scales X by frame width / PlayResX, so a canvas of a different aspect than
+// the frame comes out anamorphically stretched. Height is libass's own default.
+export const SUBTITLE_CANVAS = {
+  width: 512,
+  height: 288,
 };
 
-export const TITLE_SCREEN_DURATION = 4.0
-export const INSTRUMENTAL_SCREEN_THRESHOLD = 8.0
+// How much of the font size a line actually covers, capitals to descenders.
+// Measured between 1.07 and 1.16 across the bundled fonts.
+// Lines sit in taller slots, so centring a block of them goes by this, not the slot height.
+export const GLYPH_BLOCK_RATIO = 1.12;
 
-// Each key is written into the .ass file as the style's Fontname, so it MUST
-// match the font's internal family name (name table ID 1). ffmpeg.wasm is built
-// without fontconfig, so libass can only do exact-name matching and silently
-// renders no text at all when the name doesn't match. See FONTS.spec.ts.
-export const FONTS = {
-  "Andale Mono": "/static/fonts/AndaleMono.ttf",
-  Arial: "/static/fonts/Arial.ttf",
-  "Arial Narrow": "/static/fonts/ArialNarrow.ttf",
-  "Comic Sans MS": "/static/fonts/ComicSans.ttf",
-  "Courier New": "/static/fonts/CourierNew.ttf",
-  Georgia: "/static/fonts/Georgia.ttf",
-  Impact: "/static/fonts/Impact.ttf",
-  "Metal Mania": "/static/fonts/MetalMania.ttf",
-  "Times New Roman": "/static/fonts/TimesNewRoman.ttf",
-  "Trebuchet MS": "/static/fonts/Trebuchet.ttf",
-  Verdana: "/static/fonts/Verdana.ttf",
-  "Liberation Sans": "/static/fonts/LiberationSans.ttf",
-};
+// Both are multiples of the font size.
+export const DEFAULT_LINE_SPACING = 1.5;
+export const DEFAULT_TOP_MARGIN = 1.5;
+
+// In pixels on the subtitle canvas.
+export const DEFAULT_OUTLINE_WIDTH = 1;
+
+export const TITLE_SCREEN_DURATION = 4.0;
+export const DEFAULT_INSTRUMENTAL_THRESHOLD = 8.0;
+
+export const DEFAULT_COUNT_IN_MODE = "line";
+export const DEFAULT_COUNT_IN_TEXT = "";
+export const DEFAULT_DYNAMIC_COUNT_INS = true;
+export const DEFAULT_COUNT_IN_THRESHOLD = 3.0;
+export const DEFAULT_COUNT_IN_DURATION = 2.0;
+
+// A voice let through is worse than a sound left out, so the margins around sung lines are wide.
+export const DEFAULT_GAP_PRE_ROLL = 0.5;
+export const DEFAULT_GAP_POST_ROLL = 1.5;
+export const DEFAULT_GAP_MIN_LENGTH = 1.0;
+export const DEFAULT_GAP_FADE = 0.1;
+// A tap tends to come before the syllable is heard, so a line's mute may start this long after it.
+export const GAP_MAX_LEAD = 0.2;
+// The whole level match raises the backing track, so the video keeps the original's level.
+export const DEFAULT_GAP_LEVEL_BALANCE = 1;
+
+// A button that turns into Cancel under the pointer that just clicked it ignores clicks this long,
+// so a double click doesn't call off what it started.
+export const CANCEL_ARMING_DELAY_MS = 600;

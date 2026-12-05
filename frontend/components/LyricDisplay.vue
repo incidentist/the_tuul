@@ -2,31 +2,26 @@
   <div class="lyric-display-wrapper">
     <div class="lyric-display box">
       <span class="completed-lyrics">{{ completedLyrics }}</span
-      ><span ref="currentLyrics" class="current-lyrics">{{
-        currentLyrics
-      }}</span
+      ><span ref="currentLyrics" class="current-lyrics">{{ currentLyrics }}</span
       ><span class="upcoming-lyrics">{{ upcomingLyrics }}</span>
     </div>
   </div>
 </template>
 
 <script lang="ts">
-import { defineComponent } from "vue";
+import { defineComponent, PropType } from "vue";
 
 export default defineComponent({
   props: {
-    lyricSegments: Array,
-    currentSegment: Number,
+    lyricSegments: { type: Array as PropType<{ text: string }[]>, default: () => [] },
+    currentSegment: { type: Number, default: 0 },
   },
   watch: {
     currentSegment: "onCurrentLyricsChange",
   },
   computed: {
     completedLyrics() {
-      return this.lyricSegments
-        .slice(0, this.currentSegment)
-        .map(this.wrapLyricSegment)
-        .join("");
+      return this.lyricSegments.slice(0, this.currentSegment).map(this.wrapLyricSegment).join("");
     },
     currentLyrics() {
       if (this.currentSegment in this.lyricSegments) {
@@ -45,11 +40,11 @@ export default defineComponent({
     },
   },
   methods: {
-    wrapLyricSegment(segment) {
+    wrapLyricSegment(segment: { text: string }) {
       return segment.text;
     },
     onCurrentLyricsChange() {
-      this.$refs.currentLyrics.scrollIntoView({
+      (this.$refs.currentLyrics as HTMLElement | undefined)?.scrollIntoView({
         behavior: "smooth",
         block: "center",
       });
@@ -70,18 +65,19 @@ export default defineComponent({
   white-space: pre;
   flex-shrink: 1;
   flex-grow: 1;
-  overflow: hidden;
+  overflow: scroll;
 }
 
 .completed-lyrics {
-  color: gray;
+  color: var(--bulma-text-weak);
 }
 
 .current-lyrics {
-  color: magenta;
+  color: var(--bulma-link-on-scheme);
+  font-weight: var(--bulma-weight-semibold);
 }
 
 span.upcoming-lyrics {
-  color: blue;
+  color: var(--bulma-text-strong);
 }
 </style>
