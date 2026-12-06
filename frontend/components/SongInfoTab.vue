@@ -380,7 +380,7 @@ import { assToProjectFiles } from "@/lib/assConvert";
 import { BUNDLED_FONTS } from "@/lib/fonts";
 import { isTimingsFile } from "@/lib/timedSegments";
 import { isTimingsText, parseTimingsText, TIMINGS_TEXT_VERSION } from "@/lib/timingsText";
-import { lyricsMatch, lyricsOf } from "@/lib/timingsLyrics";
+import { lyricsMatch } from "@/lib/timingsLyrics";
 import FileUpload from "@/components/FileUpload.vue";
 import FolderUpload from "@/components/FolderUpload.vue";
 import FontFilesField from "@/components/FontFilesField.vue";
@@ -757,10 +757,10 @@ export default defineComponent({
     },
     writeTimingsFile(text: string): string[] {
       if (isTimingsText(text)) {
-        const inFile = parseTimingsText(text).voices;
+        const inFile = parseTimingsText(text);
         // Each syllable in a timings.txt carries its text, so the file brings its lyrics along.
-        if (!lyricsMatch(this.lyricsStore.lyricText, inFile)) {
-          this.lyricsStore.setLyrics(lyricsOf(inFile));
+        if (!lyricsMatch(this.lyricsStore.lyricText, inFile.voices)) {
+          this.lyricsStore.setLyrics(inFile.lyricText);
           // The lyrics input would otherwise go on naming a file that no longer holds these lyrics.
           this.mediaStore.lyricsFile = null;
         }

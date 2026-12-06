@@ -1,8 +1,9 @@
-// The `timings.txt` format: every voice's segments laid out in pages and lines,
+// The `timings.txt` format: the lines of every voice in the order of the lyrics, laid out in pages,
 // with each line's display period, then its muted period, in its header and footer rows.
 // Times are read and written in centiseconds, which is the precision of ASS and KBP.
 
 import { findLastIndex } from "lodash-es";
+import { parseLyrics } from "./timing";
 import {
   BRACKETS_REMOVED,
   DISPLAY_PERIOD_WIDENED,
@@ -15,13 +16,21 @@ import {
   VOICE_LEFT_OUT,
   Warnings,
 } from "./importWarnings";
-import { TimedSegment, clampDisplayPeriods, clampMuteBounds } from "./timedSegments";
-import { DEFAULT_VOICE_ID, VoiceId } from "./voices";
+import {
+  TimedSegment,
+  clampDisplayPeriods,
+  clampMuteBounds,
+  fromLyric,
+  splitLines,
+} from "./timedSegments";
+import { LineOrder, lyricsOf, lyricsOrder } from "./timingsLyrics";
+import { DEFAULT_VOICE_ID, VoiceId, parseAnnotatedLyrics } from "./voices";
 
-export const TIMINGS_TEXT_VERSION = 3;
+export const TIMINGS_TEXT_VERSION = 4;
 // Version 1 has no muted periods, so it reads with every mute bound automatic.
 // Versions 1 and 2 have no row breaks.
-const READ_VERSIONS = [1, 2, TIMINGS_TEXT_VERSION];
+// Up to version 3, each voice has one section. The version 4 reader reads those sections unchanged.
+const READ_VERSIONS = [1, 2, 3, TIMINGS_TEXT_VERSION];
 const SIGNATURE = "Toul timings";
 
 const TIME = String.raw`\d{1,3}:[0-5]\d\.\d{2}`;
@@ -74,6 +83,7 @@ type ParsedPage = ParsedLine[];
 
 export interface ParsedTimingsText {
   voices: Record<VoiceId, TimedSegment[]>;
+  lyricText: string;
   warnings: string[];
 }
 
@@ -95,12 +105,13 @@ export function isTimingsText(text: string): boolean {
  * A malformed row throws a `TimingsTextError` that names it.
  * Anything the app can't hold but can recover from is dropped or changed, with a warning.
  * Times that go backwards flag their line for review, since a voice can hold such a line.
- * When `only` is given, any other voice's section is left out, with a warning.
+ * When `only` is given, any other voice is left out, with a warning.
  */
 export function parseTimingsText(input: string, only?: VoiceId[]): ParsedTimingsText {
   const warnings = new Warnings();
+  const { pagesByVoice, order } = parseRows(input, "file");
   const voices: Record<VoiceId, TimedSegment[]> = {};
-  for (const [voice, pages] of parseSections(input, "file").sections) {
+  for (const [voice, pages] of pagesByVoice) {
     if (only && !only.includes(voice)) {
       warnings.add(VOICE_LEFT_OUT);
       continue;
@@ -111,66 +122,43 @@ export function parseTimingsText(input: string, only?: VoiceId[]): ParsedTimings
     });
     voices[voice] = voiceSegments(pages, warnings);
   }
-  return { voices, warnings: warnings.list() };
+  return { voices, lyricText: lyricsOf(voices, order), warnings: warnings.list() };
 }
 
-export interface ParsedVoiceTimingsText {
-  segments: TimedSegment[];
-  warnings: string[];
-}
-
-/**
- * Parse one voice's section of a `timings.txt`, as the Edit tab shows it.
- * A section has no signature or `voice` row, so either one is an error.
- * Times that go backwards are an error too, since the user is typing them and can correct them.
- */
-export function parseVoiceTimingsText(input: string): ParsedVoiceTimingsText {
-  const warnings = new Warnings();
-  const pages = parseSections(input, "section").sections.get(DEFAULT_VOICE_ID) ?? [];
-  forEachBackwardTime(pages, (_line, row, previous, time) => {
-    throw backwardTimeError(row, previous, time);
-  });
-  return { segments: voiceSegments(pages, warnings), warnings: warnings.list() };
-}
-
-export interface ParsedVoicesTimingsText {
+export interface ParsedTimingsDraft {
   voices: Record<VoiceId, TimedSegment[]>;
+  lyricText: string;
   warnings: string[];
-  // The header row of each line of a voice, spacers left out.
-  lineRows: Record<VoiceId, number[]>;
+  // The first `voice` row of each voice.
+  // When the default voice has no `voice` row, the default voice gets its first time row instead.
   voiceRows: Record<VoiceId, number>;
   // The error for the first time that goes backwards, in each voice that has one.
   backwardErrors: Record<VoiceId, TimingsTextError>;
 }
 
 /**
- * Parse the sections of every voice, as the Edit tab shows them for a song with several voices.
- * Each section starts with its `voice` row, and there is no signature.
+ * Parse the Edit tab's draft.
  * Times that go backwards are returned rather than thrown,
- * since only the sections that the user changed have to be in order.
+ * since only the voices changed by the user have to be in order.
  */
-export function parseVoicesTimingsText(input: string): ParsedVoicesTimingsText {
+export function parseTimingsDraft(input: string): ParsedTimingsDraft {
   const warnings = new Warnings();
-  const { sections, voiceRows } = parseSections(input, "sections");
-  const result: ParsedVoicesTimingsText = {
-    voices: {},
-    warnings: [],
-    lineRows: {},
-    voiceRows: Object.fromEntries(voiceRows),
-    backwardErrors: {},
-  };
-  for (const [voice, pages] of sections) {
+  const { pagesByVoice, order, voiceRows } = parseRows(input, "draft");
+  const voices: Record<VoiceId, TimedSegment[]> = {};
+  const backwardErrors: Record<VoiceId, TimingsTextError> = {};
+  for (const [voice, pages] of pagesByVoice) {
     forEachBackwardTime(pages, (_line, row, previous, time) => {
-      result.backwardErrors[voice] ??= backwardTimeError(row, previous, time);
+      backwardErrors[voice] ??= backwardTimeError(row, previous, time);
     });
-    result.lineRows[voice] = pages
-      .flat()
-      .filter((line) => line.syllables.length > 0)
-      .map((line) => line.header);
-    result.voices[voice] = voiceSegments(pages, warnings);
+    voices[voice] = voiceSegments(pages, warnings);
   }
-  result.warnings = warnings.list();
-  return result;
+  return {
+    voices,
+    lyricText: lyricsOf(voices, order),
+    warnings: warnings.list(),
+    voiceRows: Object.fromEntries(voiceRows),
+    backwardErrors,
+  };
 }
 
 function backwardTimeError(row: number, previous: number, time: number): TimingsTextError {
@@ -181,23 +169,59 @@ function backwardTimeError(row: number, previous: number, time: number): Timings
 }
 
 /**
- * The parsed segments with the review flags of the stored segments that the text left unchanged.
- * The text has no place for the flags,
- * so a segment keeps its flag when its text and its times, to the centisecond,
- * match the stored segment at the same index.
+ * Give the parsed segments the review flags of the stored segments,
+ * since the text can't hold review flags.
+ * Each parsed line takes the flags of a stored line with the same text and times,
+ * so a moved line keeps its flags, even in another voice.
+ * A parsed line without such a stored line takes the flags of the stored line at the same index,
+ * for the syllables left unchanged.
+ * Text is compared without line breaks, since a moved line can end a page.
  */
-export function keepReviewFlags(stored: TimedSegment[], parsed: TimedSegment[]): TimedSegment[] {
-  const sameTime = (a?: number, b?: number) =>
-    a === undefined || b === undefined ? a === b : Math.round(a * 100) === Math.round(b * 100);
-  return parsed.map((segment, i) => {
-    const { review, text, start, end } = stored[i] ?? {};
-    return review &&
-      text === segment.text &&
-      sameTime(start, segment.start) &&
-      sameTime(end, segment.end)
-      ? { ...segment, review }
-      : segment;
+export function keepReviewFlags(
+  stored: Record<VoiceId, TimedSegment[]>,
+  voice: VoiceId,
+  parsed: TimedSegment[],
+): TimedSegment[] {
+  const own = splitLines(stored[voice] ?? []);
+  const others = Object.entries(stored)
+    .filter(([name]) => name !== voice)
+    .flatMap(([, segments]) => splitLines(segments));
+  return splitLines(parsed).flatMap((line, k) => {
+    const source =
+      [own[k], ...own, ...others].find(
+        (candidate) =>
+          candidate && lineKey(candidate) === lineKey(line) && sameTimings(candidate, line),
+      ) ?? own[k];
+    return line.map((segment, i) => {
+      const { review, text, start, end } = source?.[i] ?? {};
+      return review &&
+        text !== undefined &&
+        withoutBreaks(text) === withoutBreaks(segment.text) &&
+        sameTime(start, segment.start) &&
+        sameTime(end, segment.end)
+        ? { ...segment, review }
+        : segment;
+    });
   });
+}
+
+function sameTime(a?: number, b?: number): boolean {
+  return a === undefined || b === undefined ? a === b : Math.round(a * 100) === Math.round(b * 100);
+}
+
+function sameTimings(a: TimedSegment[], b: TimedSegment[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((segment, i) => sameTime(segment.start, b[i].start) && sameTime(segment.end, b[i].end))
+  );
+}
+
+function lineKey(line: TimedSegment[]): string {
+  return withoutBreaks(line.map(({ text }) => text).join(""));
+}
+
+function withoutBreaks(text: string): string {
+  return text.replace(/\n+$/, "");
 }
 
 function voiceSegments(pages: ParsedPage[], warnings: Warnings): TimedSegment[] {
@@ -212,36 +236,48 @@ function voiceSegments(pages: ParsedPage[], warnings: Warnings): TimedSegment[] 
   return muted.segments;
 }
 
+interface ParsedRows {
+  pagesByVoice: Map<VoiceId, ParsedPage[]>;
+  order: LineOrder;
+  voiceRows: Map<VoiceId, number>;
+}
+
+interface VoiceState {
+  pages: ParsedPage[];
+  // Whether the voice has a line or a spacer yet.
+  sung: boolean;
+  // Whether the voice's next line or spacer starts a page.
+  pageBreak: boolean;
+  // How many lines the voice has so far, not counting spacers.
+  lines: number;
+}
+
 /**
- * Read the rows into each voice's pages.
- * "file" reads a whole `timings.txt`, "sections" every voice's section without the signature,
- * and "section" one voice's section, without its `voice` row.
+ * Read the rows into each voice's pages, and the order of the lines across the voices.
+ * A `page` row breaks the page of every voice with a line or a spacer above the `page` row,
+ * as a blank row does in the lyrics.
+ * Pass "file" for a whole `timings.txt`.
+ * Pass "draft" for the Edit tab's draft, which has no signature.
  */
-function parseSections(
-  input: string,
-  mode: "file" | "sections" | "section",
-): { sections: Map<VoiceId, ParsedPage[]>; voiceRows: Map<VoiceId, number> } {
+function parseRows(input: string, mode: "file" | "draft"): ParsedRows {
   const rows = input.replace(/^\uFEFF/, "").split(/\r?\n/);
-  const sections = new Map<VoiceId, ParsedPage[]>();
+  const states = new Map<VoiceId, VoiceState>();
   const voiceRows = new Map<VoiceId, number>();
-  let signed = mode !== "file";
-  let pages: ParsedPage[] | undefined;
+  const order: LineOrder = [];
+  let signed = mode === "draft";
+  // A file with a single voice can leave its `voice` row out.
+  let voice = DEFAULT_VOICE_ID;
   let line: ParsedLine | undefined;
   let afterFooter = false;
 
-  const section = (row: number): ParsedPage[] => {
-    if (!pages) {
-      if (mode === "sections") {
-        throw new TimingsTextError(
-          row,
-          'Each voice\'s section starts with its voice row, such as voice "Anna".',
-        );
-      }
-      // A file with a single voice can leave its `voice` row out.
-      pages = [[]];
-      sections.set(DEFAULT_VOICE_ID, pages);
+  const stateOf = (name: VoiceId, row: number): VoiceState => {
+    let state = states.get(name);
+    if (!state) {
+      state = { pages: [[]], sung: false, pageBreak: false, lines: 0 };
+      states.set(name, state);
+      voiceRows.set(name, row);
     }
-    return pages;
+    return state;
   };
   const requireClosedLine = () => {
     if (line) {
@@ -276,40 +312,30 @@ function parseSections(
       continue;
     }
 
-    if (mode === "section" && (SIGNATURE_ROW.test(content) || VOICE_ROW.test(content))) {
+    if (mode === "draft" && SIGNATURE_ROW.test(content)) {
       throw new TimingsTextError(
         row,
-        "This row belongs to the whole timings file, not to one voice's section.",
-      );
-    }
-    if (mode === "sections" && SIGNATURE_ROW.test(content)) {
-      throw new TimingsTextError(
-        row,
-        "This row belongs to the whole timings file, not to the voices' sections.",
+        "This is the first row of timings.txt, which the Edit tab leaves out.",
       );
     }
 
     let match: RegExpMatchArray | null;
     if ((match = content.match(VOICE_ROW))) {
       requireClosedLine();
-      const voice = unquote(match[1]);
-      if (voice.trim() === "") {
+      const name = unquote(match[1]);
+      if (name.trim() === "") {
         throw new TimingsTextError(row, "A voice needs a name.");
       }
-      if (sections.has(voice)) {
-        throw new TimingsTextError(row, `The voice "${voice}" already has a section.`);
-      }
-      pages = [[]];
-      sections.set(voice, pages);
-      voiceRows.set(voice, row);
+      voice = name;
+      stateOf(voice, row);
     } else if (PAGE_ROW.test(content)) {
       requireClosedLine();
-      const current = section(row);
-      if (current[current.length - 1].length > 0) {
-        current.push([]);
+      for (const state of states.values()) {
+        state.pageBreak ||= state.sung;
       }
+      order.push("page");
     } else if ((match = content.match(BOUND_ROW))) {
-      const current = section(row);
+      const state = stateOf(voice, row);
       const [display, mute] = [centiseconds(match[1]), centiseconds(match[2])];
       if (!line) {
         line = { header: row, displayStart: display, muteStart: mute, syllables: [] };
@@ -323,7 +349,15 @@ function parseSections(
         }
         line.displayEnd = display;
         line.muteEnd = mute;
-        current[current.length - 1].push(line);
+        if (state.pageBreak) {
+          state.pages.push([]);
+          state.pageBreak = false;
+        }
+        state.pages[state.pages.length - 1].push(line);
+        state.sung = true;
+        if (line.syllables.length > 0) {
+          order.push({ voice, line: state.lines++ });
+        }
         line = undefined;
         afterFooter = true;
       }
@@ -349,11 +383,10 @@ function parseSections(
         row,
       });
     } else {
-      const kinds =
-        mode === "section"
-          ? "a page, a time, a syllable or a break"
-          : "a voice, a page, a time, a syllable or a break";
-      throw new TimingsTextError(row, `This row isn't ${kinds}.`);
+      throw new TimingsTextError(
+        row,
+        "This row isn't a voice, a page, a time, a syllable or a break.",
+      );
     }
   }
 
@@ -364,7 +397,8 @@ function parseSections(
     );
   }
   requireClosedLine();
-  return { sections, voiceRows };
+  const pagesByVoice = new Map([...states].map(([name, { pages }]) => [name, pages]));
+  return { pagesByVoice, order, voiceRows };
 }
 
 /**
@@ -545,72 +579,178 @@ interface WrittenLine {
 }
 
 /**
- * Write the voices the lyrics name as a `timings.txt`, in their order.
- * Timings can be tapped before there are lyrics, so without lyrics every timed voice is written.
+ * Write the voices named by the lyrics as a `timings.txt`.
  */
 export function writeTimingsText(
   byVoice: Record<VoiceId, TimedSegment[]>,
-  lyricVoices: VoiceId[],
+  lyricText: string,
 ): string {
-  const isTimed = (voice: VoiceId) => byVoice[voice].some(({ start }) => start !== undefined);
-  const voices =
-    lyricVoices.length > 0
-      ? lyricVoices.filter((voice) => byVoice[voice] !== undefined)
-      : Object.keys(byVoice).filter(isTimed);
-
-  const sections = voiceSectionRows(byVoice, voices);
-  const rows = [
-    `${SIGNATURE} ${TIMINGS_TEXT_VERSION}`,
-    ...(sections.length > 0 ? ["", ...sections] : []),
-  ];
-  return rows.join("\n") + "\n";
+  const rows = joinBlocks(voiceBlocks(byVoice, lyricText, true));
+  return (
+    [`${SIGNATURE} ${TIMINGS_TEXT_VERSION}`, ...(rows.length > 0 ? ["", ...rows] : [])].join("\n") +
+    "\n"
+  );
 }
 
 /**
- * Write the sections of the given voices, each under its `voice` row, without the signature.
+ * Write the Edit tab's draft: the `timings.txt` without its signature.
+ * When the default voice is the only voice, as in lyrics without tags,
+ * the draft has no `voice` row either.
  */
-export function writeVoicesTimingsText(
+export function writeTimingsDraft(
   byVoice: Record<VoiceId, TimedSegment[]>,
-  voices: VoiceId[],
+  lyricText: string,
 ): string {
-  return voiceSectionRows(byVoice, voices).join("\n") + "\n";
-}
-
-function voiceSectionRows(byVoice: Record<VoiceId, TimedSegment[]>, voices: VoiceId[]): string[] {
-  return voices.flatMap((voice, i) => [
-    ...(i > 0 ? [""] : []),
-    `voice ${quote(voice)}`,
-    "",
-    ...sectionRows(byVoice[voice] ?? []),
-  ]);
-}
-
-/**
- * Write one voice's section of a `timings.txt`, without the signature and the `voice` row.
- */
-export function writeVoiceTimingsText(segments: TimedSegment[]): string {
-  const rows = sectionRows(segments);
+  const rows = joinBlocks(voiceBlocks(byVoice, lyricText, false));
   return rows.length > 0 ? rows.join("\n") + "\n" : "";
 }
 
-function sectionRows(segments: TimedSegment[]): string[] {
-  return toPages(segments).flatMap((page, p) => [
-    ...(p > 0 ? [""] : []),
-    "page",
-    ...page.flatMap((line, l) => [
-      ...spacerRows(line.spacersBefore),
-      "",
-      ...lineRows(line),
-      ...(l === page.length - 1 ? spacerRows(line.spacersAfter) : []),
-    ]),
-  ]);
+/**
+ * Write one voice's pages, without a `voice` row.
+ */
+export function writeVoiceTimingsText(segments: TimedSegment[]): string {
+  const rows = joinBlocks(sectionBlocks(DEFAULT_VOICE_ID, segments, false));
+  return rows.length > 0 ? rows.join("\n") + "\n" : "";
+}
+
+// A `voice` row, a `page` row, or the rows of a line or a spacer.
+type Block = string[];
+
+function joinBlocks(blocks: Block[]): string[] {
+  return blocks.flatMap((block, i) => (i > 0 ? ["", ...block] : block));
 }
 
 /**
- * A spacer is a header followed directly by its footer, and it has no display period.
+ * Lay out the voices named by the lyrics, with the voices' lines in the order of the lyrics.
+ * Timings can be tapped before there are lyrics, so without lyrics every timed voice is written.
+ * A voice whose lines would read back differently, such as a voice out of step with its lyrics,
+ * gets a section of its own after the other voices, so that nothing is lost.
+ * `inFile` is true for a whole `timings.txt`, and false for the Edit tab's draft.
  */
-function spacerRows(count: number | undefined): string[] {
-  return Array.from({ length: count ?? 0 }, () => ["", "-", "-"]).flat();
+function voiceBlocks(
+  byVoice: Record<VoiceId, TimedSegment[]>,
+  lyricText: string,
+  inFile: boolean,
+): Block[] {
+  const { voices, lyricTextByVoice } = parseAnnotatedLyrics(lyricText);
+  const named = (written: VoiceId[]) =>
+    inFile || written.length !== 1 || written[0] !== DEFAULT_VOICE_ID;
+  if (voices.length === 0) {
+    const timed = Object.keys(byVoice).filter((voice) =>
+      byVoice[voice].some(({ start }) => start !== undefined),
+    );
+    return timed.flatMap((voice) => sectionBlocks(voice, byVoice[voice], named(timed)));
+  }
+
+  // A voice without segments is written untimed,
+  // or the lyrics read back from the file would be missing the voice's lines.
+  const segments = Object.fromEntries(
+    voices.map((voice) => [
+      voice,
+      byVoice[voice] ?? parseLyrics(lyricTextByVoice[voice] ?? "", true).map(fromLyric),
+    ]),
+  );
+  const order = lyricsOrder(lyricText);
+  const interleaved = interleavedBlocks(segments, order, voices, named(voices));
+  const { pagesByVoice } = parseRows(joinBlocks(interleaved).join("\n"), "draft");
+  const apart = voices.filter((voice) => {
+    const read = toSegments(pagesByVoice.get(voice) ?? [], new Warnings());
+    return !sameLayout(read, segments[voice]);
+  });
+  if (apart.length === 0) {
+    return interleaved;
+  }
+  return [
+    ...interleavedBlocks(
+      segments,
+      order,
+      voices.filter((voice) => !apart.includes(voice)),
+      named(voices),
+    ),
+    ...apart.flatMap((voice) => sectionBlocks(voice, segments[voice], named(voices))),
+  ];
+}
+
+/**
+ * Write the given voices' lines in the order of the lyrics.
+ * A `voice` row goes before a `page` row, so that a single voice is written as in version 3.
+ */
+function interleavedBlocks(
+  segments: Record<VoiceId, TimedSegment[]>,
+  order: LineOrder,
+  voices: VoiceId[],
+  named: boolean,
+): Block[] {
+  const linesByVoice = new Map(
+    voices.map((voice) => [
+      voice,
+      toPages(segments[voice]).flatMap((page) =>
+        page.map((line, l) => ({ line, lastOfPage: l === page.length - 1 })),
+      ),
+    ]),
+  );
+  const blocks: Block[] = [];
+  let current: VoiceId | undefined;
+  let pageBreak = true;
+  for (const item of order) {
+    if (item === "page") {
+      pageBreak = true;
+      continue;
+    }
+    const entry = linesByVoice.get(item.voice)?.[item.line];
+    if (!entry) {
+      continue;
+    }
+    if (named && item.voice !== current) {
+      blocks.push([`voice ${quote(item.voice)}`]);
+    }
+    current = item.voice;
+    if (pageBreak) {
+      blocks.push(["page"]);
+      pageBreak = false;
+    }
+    blocks.push(...lineBlocks(entry.line, entry.lastOfPage));
+  }
+  return blocks;
+}
+
+/**
+ * Write a voice's pages in a section of their own, as versions 1 to 3 wrote every voice.
+ */
+function sectionBlocks(voice: VoiceId, segments: TimedSegment[], named: boolean): Block[] {
+  return [
+    ...(named ? [[`voice ${quote(voice)}`]] : []),
+    ...toPages(segments).flatMap((page) => [
+      ["page"],
+      ...page.flatMap((line, l) => lineBlocks(line, l === page.length - 1)),
+    ]),
+  ];
+}
+
+/**
+ * Write a line with its spacers.
+ * A spacer is a header followed directly by its footer, with no display period.
+ */
+function lineBlocks(line: WrittenLine, lastOfPage: boolean): Block[] {
+  const spacers = (count: number | undefined) =>
+    Array.from({ length: count ?? 0 }, () => ["-", "-"]);
+  return [
+    ...spacers(line.spacersBefore),
+    lineRows(line),
+    ...(lastOfPage ? spacers(line.spacersAfter) : []),
+  ];
+}
+
+function sameLayout(a: TimedSegment[], b: TimedSegment[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every(
+      (segment, i) =>
+        segment.text === b[i].text &&
+        (segment.spacersBefore ?? 0) === (b[i].spacersBefore ?? 0) &&
+        (segment.spacersAfter ?? 0) === (b[i].spacersAfter ?? 0),
+    )
+  );
 }
 
 type Break = "page" | "line" | "word" | "split" | "none";

@@ -406,7 +406,7 @@ export const useTimingsStore = defineStore("timings", {
      * The `timings.txt` the Submit tab and the project download write.
      */
     timingsText(state): string {
-      return writeTimingsText(state._segmentsByVoice, useLyricsStore().voices);
+      return writeTimingsText(state._segmentsByVoice, useLyricsStore().lyricText);
     },
 
     /**
