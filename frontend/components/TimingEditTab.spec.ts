@@ -35,7 +35,7 @@ describe("TimingEditTab", () => {
     setActivePinia(createPinia());
   });
 
-  it("shows the active voice's section of timings.txt", () => {
+  it("shows timings.txt without its signature, and no voice row for a single voice", () => {
     const wrapper = mountTab();
     expect(wrapper.vm.draft).toBe(
       rows(
@@ -138,12 +138,12 @@ describe("TimingEditTab", () => {
     expect(view.state.doc.toString()).toBe(wrapper.vm.current);
   });
 
-  it("rejects the rows of a whole timings file", () => {
+  it("rejects the signature of a timings file", () => {
     const wrapper = mountTab();
-    wrapper.vm.draft = 'voice "Voice 1"\n' + wrapper.vm.draft;
+    wrapper.vm.draft = "Toul timings 4\n" + wrapper.vm.draft;
     wrapper.vm.apply();
 
-    expect(wrapper.vm.error).toContain("Row 1: This row belongs to the whole timings file");
+    expect(wrapper.vm.error).toContain("Row 1: This is the first row of timings.txt");
   });
 
   it("lists what the parser changed", () => {
@@ -174,40 +174,101 @@ describe("TimingEditTab", () => {
     expect(useLyricsStore().lyricText).toBe("hel/lo_there");
   });
 
-  it("leaves the words alone when the song has several voices", () => {
+  it("writes changed words back to the lyrics when the song has several voices", () => {
     const wrapper = mountTab("[Anna]\nhel/lo_world\n[Ben]\nother_words");
     wrapper.vm.draft = wrapper.vm.draft.replace('"world"', '"there"');
     wrapper.vm.apply();
 
-    expect(wrapper.vm.error).toContain("Change its words and row breaks in the Lyrics tab");
-    expect(wrapper.vm.errorRow).toBe(5);
-    expect(useLyricsStore().lyricText).toContain("hel/lo_world");
+    expect(wrapper.vm.error).toBe("");
+    expect(useLyricsStore().lyricText).toBe("[Anna]\nhel/lo_there\n[Ben]\nother_words");
+    expect(useTimingsStore().segmentsByVoice.Anna[2]).toEqual({
+      text: "there",
+      start: 1.5,
+      end: 2,
+    });
   });
 
-  it("shows every voice's section under its voice row when the song has several voices", () => {
+  it("shows every voice's lines in the order of the lyrics, each line under its voice row", () => {
     const wrapper = mountTab("[Anna]\nhel/lo_world\n[Ben]\nother_words");
 
     expect(wrapper.vm.draft).toMatch(/^voice "Anna"\n\npage\n\n-\n"hel"/);
-    expect(wrapper.vm.draft).toContain('voice "Ben"\n\npage\n\n-\n"other "\n"words"\n-\n');
+    expect(wrapper.vm.draft).toContain('voice "Ben"\n\n-\n"other "\n"words"\n-\n');
   });
 
-  it("moves a line to another voice, changing only its tag in the lyrics", () => {
-    const wrapper = mountTab("[Anna]\nhel/lo\nworld\n\n[Ben]\nother_words");
-    const line = wrapper.vm.draft.match(/-\n"world".*\n-\n/)![0];
-    wrapper.vm.draft = wrapper.vm.draft
-      .replace(line, "")
-      .replace('voice "Ben"\n\npage\n\n', `voice "Ben"\n\npage\n\n${line}\npage\n\n`);
+  it("keeps the lyrics as they were written when only times change", () => {
+    const wrapper = mountTab("[Anna] hel/lo_world\n[Ben] other_words");
+    wrapper.vm.draft = wrapper.vm.draft.replace("00:01.00", "00:01.20");
     wrapper.vm.apply();
 
     expect(wrapper.vm.error).toBe("");
-    expect(useLyricsStore().lyricText).toBe("[Anna]\nhel/lo\n[Ben]\nworld\n\n[Ben]\nother_words");
-    const { Anna, Ben } = useTimingsStore().segmentsByVoice;
-    expect(Anna.map(({ start }) => start)).toEqual([0.5, 1]);
-    expect(Ben[0]).toEqual({ text: "world\n\n", start: 1.5, end: 2 });
+    expect(useLyricsStore().lyricText).toBe("[Anna] hel/lo_world\n[Ben] other_words");
+    expect(useTimingsStore().segmentsByVoice.Anna[1].start).toBe(1.2);
+  });
+
+  it("moves a line past another voice's line, keeping every voice's timings", () => {
+    const wrapper = mountTab("[Anna]\nhel/lo\nworld\n[Ben]\nother_words");
+    const world = '-\n"world"  00:01.50  00:02.00\n-\n';
+    const ben = 'voice "Ben"\n\n-\n"other "\n"words"\n-\n';
+    expect(wrapper.vm.draft).toContain(`${world}\n${ben}`);
+    wrapper.vm.draft = wrapper.vm.draft.replace(
+      `${world}\n${ben}`,
+      `${ben}\nvoice "Anna"\n\n${world}`,
+    );
+    wrapper.vm.apply();
+
+    expect(wrapper.vm.error).toBe("");
+    expect(useLyricsStore().lyricText).toBe("[Anna]\nhel/lo\n[Ben]\nother_words\n[Anna]\nworld");
+    expect(useTimingsStore().segmentsByVoice.Anna.map(({ start }) => start)).toEqual([0.5, 1, 1.5]);
     expect(wrapper.vm.draft).toBe(wrapper.vm.current);
   });
 
-  it("only requires times in order in the sections that changed", () => {
+  it("refuses a timed line moved above an earlier line of the same voice, naming the row", () => {
+    const wrapper = mountTab("[Anna]\nhel/lo\nworld\n[Ben]\nother_words");
+    const hello = '-\n"hel"  00:00.50\n"lo"   00:01.00\n-\n';
+    const world = '-\n"world"  00:01.50  00:02.00\n-\n';
+    expect(wrapper.vm.draft).toContain(`${hello}\n${world}`);
+    wrapper.vm.draft = wrapper.vm.draft.replace(`${hello}\n${world}`, `${world}\n${hello}`);
+    wrapper.vm.apply();
+
+    expect(wrapper.vm.error).toContain("Timecodes must not go backwards");
+    expect(wrapper.vm.errorRow).toBe(10);
+    expect(useLyricsStore().lyricText).toBe("[Anna]\nhel/lo\nworld\n[Ben]\nother_words");
+  });
+
+  it("gives a line to the voice row above the line, with the line's timings and review flags", () => {
+    const wrapper = mountTab("[Anna]\nhel/lo\nworld\n\n[Ben]\nother_words");
+    useTimingsStore().resetVoiceSegments({
+      Anna: [
+        { text: "hel/", start: 0.5 },
+        { text: "lo\n", start: 1 },
+        { text: "world", start: 1.5, end: 2, review: "moved" },
+      ],
+    });
+    wrapper.vm.draft = wrapper.vm.current.replace('-\n"world"', 'voice "Ben"\n\n-\n"world"');
+    wrapper.vm.apply();
+
+    expect(wrapper.vm.error).toBe("");
+    expect(useLyricsStore().lyricText).toBe("[Anna]\nhel/lo\n[Ben]\nworld\n\nother_words");
+    const { Anna, Ben } = useTimingsStore().segmentsByVoice;
+    expect(Anna.map(({ start }) => start)).toEqual([0.5, 1]);
+    expect(Ben[0]).toEqual({ text: "world\n\n", start: 1.5, end: 2, review: "moved" });
+    expect(wrapper.vm.draft).toBe(wrapper.vm.current);
+  });
+
+  it("refuses a voice the lyrics don't name, and a voice left with no line", () => {
+    const wrapper = mountTab("[Anna]\nhel/lo_world\n[Ben]\nother_words");
+    wrapper.vm.draft = wrapper.vm.current.replace('voice "Ben"', 'voice "Cleo"');
+    wrapper.vm.apply();
+    expect(wrapper.vm.error).toContain('The lyrics have no voice "Cleo"');
+    expect(wrapper.vm.errorRow).toBe(11);
+
+    wrapper.vm.draft = wrapper.vm.current.replace(/voice "Ben"[^]*$/, "");
+    wrapper.vm.apply();
+    expect(wrapper.vm.error).toContain('The voice "Ben" has no line left');
+    expect(useLyricsStore().lyricText).toBe("[Anna]\nhel/lo_world\n[Ben]\nother_words");
+  });
+
+  it("only requires times in order in the voices that changed", () => {
     const wrapper = mountTab("[Anna]\nhel/lo_world\n[Ben]\nother_words");
     useTimingsStore().resetVoiceSegments({
       Ben: [
@@ -239,13 +300,14 @@ describe("TimingEditTab", () => {
     });
   });
 
-  it("refuses a new spacer when the song has several voices", () => {
+  it("writes a new spacer back to the lyrics when the song has several voices", () => {
     const wrapper = mountTab("[Anna]\nhel/lo_world\n[Ben]\nother_words");
     wrapper.vm.draft = wrapper.vm.draft.replace("page\n\n", "page\n\n-\n-\n\n");
     wrapper.vm.apply();
 
-    expect(wrapper.vm.error).toContain("blank lines");
-    expect(useTimingsStore().activeSegments[0].spacersBefore).toBeUndefined();
+    expect(wrapper.vm.error).toBe("");
+    expect(useLyricsStore().lyricText).toBe("[Anna]\n/\nhel/lo_world\n[Ben]\nother_words");
+    expect(useTimingsStore().segmentsByVoice.Anna[0].spacersBefore).toBe(1);
   });
 
   it("is only visible in advanced mode", async () => {

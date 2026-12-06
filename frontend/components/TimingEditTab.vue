@@ -11,8 +11,7 @@
     <help-section>
       <p>
         <template v-if="hasSeveralVoices">
-          This is <code>timings.txt</code> without its first row, with each voice's part under its
-          <code>voice</code> row.
+          This is <code>timings.txt</code> without its first row.
         </template>
         <template v-else>This is the song's part of <code>timings.txt</code>.</template>
         Each line of lyrics sits between two time rows, and each row in between is a syllable: its
@@ -38,10 +37,11 @@
         reuse the exact same timing. Comments that start with <code>#</code> are dropped on Apply.
       </p>
       <p v-if="hasSeveralVoices">
-        To give a line to another voice, cut it and paste it into that voice's part, where it is
-        sung. Copy it there instead to have both voices sing it. Apply only changes the voice tags
-        around the line in the lyrics, so its words, its row breaks and the blank lines between
-        pages change in the Lyrics tab.
+        Lines are in the order of the lyrics, and each line belongs to the <code>voice</code> row
+        above the line. Move a line's rows to move the line in the lyrics, or put the line under
+        another <code>voice</code> row to give the line to that voice. A line sung by several voices
+        appears once for each voice. When anything other than times changes, Apply rewrites the
+        lyrics from these timings, with each tag on a row of its own.
       </p>
       <p>
         Press <b>Apply</b> to use your edits, or <b>Reload</b> to discard them and show the current
@@ -84,15 +84,13 @@ import { useLyricsStore } from "@/stores/lyrics";
 import {
   TimingsTextError,
   keepReviewFlags,
-  parseVoiceTimingsText,
-  parseVoicesTimingsText,
+  parseTimingsDraft,
+  writeTimingsDraft,
   writeVoiceTimingsText,
-  writeVoicesTimingsText,
 } from "@/lib/timingsText";
-import { joinLyrics } from "@/lib/timing";
+import { parseLyrics } from "@/lib/timing";
 import { TimedSegment, fromLyric } from "@/lib/timedSegments";
-import { applyVoiceSections } from "@/lib/voiceSections";
-import { VoiceId } from "@/lib/voices";
+import { VoiceId, parseAnnotatedLyrics } from "@/lib/voices";
 import {
   findAndReplace,
   minimalChange,
@@ -127,6 +125,25 @@ const errorRowField = StateField.define<RangeSet<GutterMarker>>({
   },
   provide: (field) => gutterLineClass.from(field),
 });
+
+/**
+ * Check whether a voice's lyrics cut into the same texts and spacers as the voice's segments.
+ * Textless segments can follow the segments cut from the lyrics,
+ * since textless segments hold timings past the end of the lyrics.
+ */
+function cutsInto(lyricText: string, segments: TimedSegment[]): boolean {
+  const cut = parseLyrics(lyricText, true);
+  return (
+    segments.length >= cut.length &&
+    segments.slice(cut.length).every(({ text }) => text === "") &&
+    cut.every(
+      (segment, i) =>
+        segment.text === segments[i].text &&
+        (segment.spacersBefore ?? 0) === (segments[i].spacersBefore ?? 0) &&
+        (segment.spacersAfter ?? 0) === (segments[i].spacersAfter ?? 0),
+    )
+  );
+}
 
 export default defineComponent({
   components: { BButton, BMessage, HelpSection },
@@ -187,9 +204,6 @@ export default defineComponent({
     this.view?.destroy();
   },
   computed: {
-    activeVoice(): VoiceId {
-      return this.timingsStore.activeVoice;
-    },
     isEnabled(): boolean {
       return this.timingsStore.length > 0;
     },
@@ -197,21 +211,23 @@ export default defineComponent({
       return this.lyricsStore.voices.length > 1;
     },
     /**
-     * Get each voice's segments, untimed for a voice that has none yet.
+     * Get the stored segments of each voice.
+     * A voice of the lyrics without stored segments gets untimed segments.
      */
     voiceSegments(): Record<VoiceId, TimedSegment[]> {
-      return Object.fromEntries(
-        this.lyricsStore.voices.map((voice) => [
-          voice,
-          this.timingsStore.segmentsByVoice[voice] ??
-            this.lyricsStore.segmentsForVoice(voice).map(fromLyric),
-        ]),
-      );
+      const stored = this.timingsStore.segmentsByVoice;
+      return {
+        ...stored,
+        ...Object.fromEntries(
+          this.lyricsStore.voices.map((voice) => [
+            voice,
+            stored[voice] ?? this.lyricsStore.segmentsForVoice(voice).map(fromLyric),
+          ]),
+        ),
+      };
     },
     current(): string {
-      return this.hasSeveralVoices
-        ? writeVoicesTimingsText(this.voiceSegments, this.lyricsStore.voices)
-        : writeVoiceTimingsText(this.timingsStore.activeSegments);
+      return writeTimingsDraft(this.voiceSegments, this.lyricsStore.lyricText);
     },
     hasChanges(): boolean {
       return this.draft !== this.current;
@@ -256,7 +272,7 @@ export default defineComponent({
     apply() {
       this.warnings = [];
       try {
-        const warnings = this.hasSeveralVoices ? this.applyVoices() : this.applyVoice();
+        const warnings = this.applyDraft();
         // A rewrite that only drops comments leaves `current` as it was, so its watcher won't fire.
         this.draft = this.current;
         this.error = "";
@@ -270,48 +286,57 @@ export default defineComponent({
     },
 
     /**
-     * Apply the draft of a song with one voice. The draft can change the song's words too.
+     * Apply the draft to the timings, and to the lyrics when the draft changes anything but times.
+     * A voice renamed in the draft would lose its style, so the draft keeps the current voices.
      */
-    applyVoice(): string[] {
-      const { segments: parsed, warnings } = parseVoiceTimingsText(this.draft);
-      const edited = joinLyrics(parsed);
-      // A spacer lives in the lyrics like a word, so changing one changes the lyrics too.
-      const lyricsChanged =
-        edited !== joinLyrics(this.lyricsStore.segmentsForVoice(this.activeVoice));
-      this.historyStore.record({ label: "Edit", tab: "edit" }, () => {
-        this.timingsStore.resetSegments(keepReviewFlags(this.timingsStore.activeSegments, parsed));
-        if (lyricsChanged) {
-          this.lyricsStore.setLyrics(edited);
-        }
-      });
-      return warnings;
-    },
-
-    /**
-     * Apply the draft of a song with several voices, where a line can move to another voice.
-     */
-    applyVoices(): string[] {
-      const parsed = parseVoicesTimingsText(this.draft);
+    applyDraft(): string[] {
+      const parsed = parseTimingsDraft(this.draft);
+      const before = parseTimingsDraft(this.current);
       const stored = this.voiceSegments;
-      // A section left as it was keeps its exact times and review flags,
-      // even times that go backwards.
-      const sections = Object.fromEntries(
-        Object.entries(parsed.voices).map(([voice, segments]) => {
-          const unchanged =
-            voice in stored &&
-            writeVoiceTimingsText(segments) === writeVoiceTimingsText(stored[voice]);
-          if (!unchanged && parsed.backwardErrors[voice]) {
+      for (const voice of Object.keys(parsed.voices)) {
+        if (!(voice in before.voices)) {
+          throw new TimingsTextError(
+            parsed.voiceRows[voice],
+            `The lyrics have no voice "${voice}". Add and rename voices with the tags in the Lyrics tab.`,
+          );
+        }
+      }
+      const emptied = Object.keys(before.voices).find(
+        (voice) => (parsed.voices[voice] ?? []).length === 0,
+      );
+      if (emptied !== undefined) {
+        throw new Error(
+          `The voice "${emptied}" has no line left. Remove a voice with its tags in the Lyrics tab.`,
+        );
+      }
+
+      const lyricText =
+        parsed.lyricText === before.lyricText ? this.lyricsStore.lyricText : parsed.lyricText;
+      const { lyricTextByVoice } = parseAnnotatedLyrics(lyricText);
+      const segmentsByVoice = Object.fromEntries(
+        Object.keys(before.voices).map((voice) => {
+          const segments = parsed.voices[voice];
+          // An unchanged voice keeps its exact times and review flags,
+          // even times that go backwards.
+          if (writeVoiceTimingsText(segments) === writeVoiceTimingsText(stored[voice])) {
+            return [voice, stored[voice]];
+          }
+          if (parsed.backwardErrors[voice]) {
             throw parsed.backwardErrors[voice];
           }
-          return [voice, unchanged ? stored[voice] : segments];
+          if (lyricText !== "" && !cutsInto(lyricTextByVoice[voice] ?? "", segments)) {
+            throw new Error("This edit can't be written as lyrics. Make it in the Lyrics tab.");
+          }
+          return [voice, keepReviewFlags(stored, voice, segments)];
         }),
       );
-      const edit = applyVoiceSections(this.lyricsStore.lyricText, stored, sections, parsed);
       this.historyStore.record({ label: "Edit", tab: "edit" }, () => {
-        this.lyricsStore.setLyrics(edit.lyricText);
-        this.timingsStore.resetVoiceSegments(edit.segmentsByVoice);
+        if (lyricText !== this.lyricsStore.lyricText) {
+          this.lyricsStore.setLyrics(lyricText);
+        }
+        this.timingsStore.resetVoiceSegments(segmentsByVoice);
       });
-      return [...parsed.warnings, ...edit.warnings];
+      return parsed.warnings;
     },
 
     /**
