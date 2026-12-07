@@ -792,6 +792,9 @@
           :song-file="songFile"
           :backing-track="previewBacking ?? undefined"
           :preview-track="previewBacking ? 'backing' : 'full'"
+          :initial-playhead="restoredPreviewPlayhead"
+          @timeupdate="savePreviewPlayhead"
+          @seeked="savePreviewPlayhead"
           :gaps="timingsStore.restoredGaps"
           :gap-fade="videoOptions.gapFade"
           :gap-level-balance="videoOptions.gapLevelBalance"
@@ -999,7 +1002,7 @@ import type { LoudnessReport, LoudnessSettings } from "@/lib/loudness";
 import { amplifiedTrack, raisedTrack } from "@/lib/raisedTrack";
 import { LOUDNESS_TARGET_RANGE, MAX_LIMITING_RANGE } from "@/constants";
 import { HIGHEST_HINT_FREQUENCY, LOWEST_HINT_FREQUENCY, hintFrequency } from "@/lib/notes";
-import { debounce } from "lodash-es";
+import { debounce, throttle } from "lodash-es";
 import { PictureFormat, pictureFormat } from "@/lib/compositor/exportFrames";
 import type { CompositorInput } from "@/lib/compositor/inputs";
 import {
@@ -1087,6 +1090,10 @@ export default defineComponent({
     const fallbackFontsStore = useFallbackFontsStore();
     const { lyricText, voices } = storeToRefs(lyricsStore);
     const { allVoicesSubtitles } = storeToRefs(timingsStore);
+    // The preview reports its playhead on every frame while it plays.
+    const savePreviewPlayhead = throttle((time: number) => {
+      mediaStore.previewPlayhead = time;
+    }, 1000);
     return {
       mediaStore,
       settingsStore,
@@ -1099,6 +1106,7 @@ export default defineComponent({
       lyricText,
       voices,
       allVoicesSubtitles,
+      savePreviewPlayhead,
     };
   },
   data() {
@@ -1122,6 +1130,9 @@ export default defineComponent({
       videoProgress: 0,
       creationStep: "",
       submitError: null as string | null,
+      // The saved preview playhead as of when the song was loaded.
+      // Reading the store's playhead would re-render the tab every second while the preview plays.
+      restoredPreviewPlayhead: 0,
       // The plugins that caused the last video to fail.
       failedPlugins: [] as { id: string; name: string }[],
       loudnessTargetRange: LOUDNESS_TARGET_RANGE,
@@ -1170,6 +1181,12 @@ export default defineComponent({
     this.scheduleProbe = debounce(this.scheduleProbe, 500);
   },
   watch: {
+    songFile: {
+      handler() {
+        this.restoredPreviewPlayhead = this.mediaStore.previewPlayhead;
+      },
+      immediate: true,
+    },
     shownProbeDocument(document: LayoutProbeDocument | null | undefined) {
       if (document === undefined) {
         return;
@@ -1236,6 +1253,8 @@ export default defineComponent({
     if (settingsColumn) {
       this.columnObserver.observer.observe(settingsColumn);
     }
+    // A page being reloaded or closed doesn't wait for the throttled save.
+    window.addEventListener("pagehide", this.savePreviewPlayhead.flush);
   },
   // Fields appear and disappear with the count-in mode and the uploaded font,
   // which changes how far a column scrolls without anyone scrolling it.
@@ -1244,6 +1263,7 @@ export default defineComponent({
   },
   beforeUnmount() {
     this.columnObserver.observer?.disconnect();
+    window.removeEventListener("pagehide", this.savePreviewPlayhead.flush);
   },
   computed: {
     canCreateVideo() {

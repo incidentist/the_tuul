@@ -71,6 +71,11 @@ export default defineComponent({
       type: String,
       default: "full",
     },
+    // The time the first track starts at, in seconds.
+    initialPlayhead: {
+      type: Number,
+      default: 0,
+    },
     // Where the backing track gives way to the song, as the video plays it.
     gaps: {
       type: Array as PropType<Span[]>,
@@ -343,7 +348,10 @@ export default defineComponent({
 
       // Capture the playhead/play state right before swapping the source,
       // since reloading the <audio> element resets playback to 0 and pauses.
-      const resumeTime = audio && !restart ? audio.currentTime : 0;
+      let resumeTime = 0;
+      if (audio && !restart) {
+        resumeTime = this.audioDataUrl ? audio.currentTime : this.initialPlayhead;
+      }
       const wasPlaying = audio ? restart || !audio.paused : false;
 
       this.audioDataUrl = url;
