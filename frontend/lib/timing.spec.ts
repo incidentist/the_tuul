@@ -27,8 +27,10 @@ import {
   LYRIC_MARKERS,
   DEFAULT_COUNT_IN_THRESHOLD,
   DEFAULT_COUNT_IN_DURATION,
+  GLYPH_BLOCK_RATIO,
   SUBTITLE_CANVAS,
 } from "@/constants";
+import type { TimedSegment } from "./timedSegments";
 import { LyricSegment } from "./timing";
 import { songOffset } from "./screenSlots";
 import { parseAss } from "./ass";
@@ -1284,11 +1286,52 @@ describe("multi-voice vertical lanes", () => {
       },
     ];
     const v0 = marginVsForStyle(createMultiVoiceAssFile(tracks, 10, "T", "A"), "V0");
-    // lineHeight 30, lane 0 spans 0..144 so its middle is 72: a 2-line block sits at 46 and 76,
-    // and the early single line joins it at 46.
-    expect(v0).toContain(46);
-    // 61 would be a lone line centred in the lane, overlapping the outgoing line at 76.
-    expect(v0).not.toContain(61);
+    // lineHeight 30. Lane 0 holds the 52.4 tall 2-line block and half the height left by the
+    // voices, so it spans 0..159 and its middle is 79.5: a 2-line block sits at 53 and 83,
+    // and the early single line joins it at 53.
+    expect(v0).toContain(53);
+    // 68 would be a lone line centred in the lane, overlapping the outgoing line at 83.
+    expect(v0).not.toContain(68);
+  });
+
+  it("keeps the page staggered after a page taller than half the frame inside the frame", () => {
+    const options: KaraokeOptions = {
+      ...DEFAULT_OPTIONS,
+      addTitleScreen: false,
+      countInMode: "none",
+      instrumentalThreshold: 0,
+      addStaggeredLines: true,
+      lineSpacing: 1,
+      font: { ...DEFAULT_OPTIONS.font, size: 37 },
+    };
+    // Four spacers make the second page five rows tall, more than half the frame.
+    // The third page shows its lines early in the slots held by the spacers.
+    const lead: TimedSegment[] = [
+      { text: "a one\n\n", start: 1, end: 1.9 },
+      { text: "b one\n\n", start: 2.5, end: 3.4, spacersBefore: 4 },
+      { text: "c one\n", start: 3.5, end: 4.4 },
+      { text: "c two", start: 4.5, end: 5.4 },
+    ];
+    const backing: TimedSegment[] = [
+      { text: "y\n\n", start: 2, end: 2.4 },
+      { text: "z", start: 4, end: 4.4 },
+    ];
+    const [a, b] = layOutVoices(
+      [
+        { voice: "lead", segments: lead, options },
+        { voice: "backing", segments: backing, options },
+      ],
+      10,
+      "",
+      "",
+    );
+    const bounds = (screen: LyricsScreen) =>
+      screen.lines.map((_, i) => screen.getLineBounds(i, 37, options.verticalAlignment, options));
+    const [, tall, staggered] = a.screens;
+
+    expect(staggered.staggered).toBe(true);
+    expect(Math.min(...bounds(staggered).map(({ top }) => top))).toBeGreaterThanOrEqual(0);
+    expect(bounds(tall)[0].bottom).toBeLessThanOrEqual(bounds(b.screens[0])[0].top);
   });
 
   it("puts simultaneous voices in separate vertical lanes (voice 0 above voice 1)", () => {
@@ -1378,7 +1421,34 @@ describe("multi-voice vertical lanes", () => {
       expect(zones(late)).toEqual([{ top: (2 * height) / 3, height: height / 3 }]);
     });
 
-    it("unstaggers screens laid out in lanes of different sizes", () => {
+    it("gives a voice the height its block needs, plus an equal share of the rest", () => {
+      const [lead, choir] = layOutVoices(
+        [
+          {
+            voice: "lead",
+            segments: [
+              { text: "a\n", start: 1, end: 1.5 },
+              { text: "b\n", start: 1.5, end: 2 },
+              { text: "c", start: 2, end: 2.5 },
+            ],
+            options: plain,
+          },
+          sungOnce("choir", 1),
+        ],
+        60,
+        "",
+        "",
+      );
+      const { size } = plain.font;
+      const leadNeed = 2 * size * plain.lineSpacing + size * GLYPH_BLOCK_RATIO;
+      const choirNeed = size * GLYPH_BLOCK_RATIO;
+      const leadLane = Math.round(leadNeed + (height - leadNeed - choirNeed) / 2);
+
+      expect(zones(lead)).toEqual([{ top: 0, height: leadLane }]);
+      expect(zones(choir)).toEqual([{ top: leadLane, height: height - leadLane }]);
+    });
+
+    it("keeps a staggered screen in the lane of the screen before it while both overlap other voices", () => {
       // Four screens of two lines, each following the last closely enough to be staggered.
       const segments = fromEvents(
         "a1\na2\n\nb1\nb2\n\nc1\nc2\n\nd1\nd2",
@@ -1401,11 +1471,9 @@ describe("multi-voice vertical lanes", () => {
         "",
       );
 
-      expect(zones(lead).slice(1, 3)).toEqual([
-        { top: 0, height: height / 2 },
-        { top: 0, height: height / 3 },
-      ]);
-      expect(lead.screens[2].staggered).toBe(false);
+      const [second, third] = zones(lead).slice(1, 3);
+      expect(third).toEqual(second);
+      expect(lead.screens[2].staggered).toBe(true);
     });
   });
 });

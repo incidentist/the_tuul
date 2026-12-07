@@ -53,7 +53,7 @@ import {
   shadowDrawn,
   VoiceStyleOverride,
 } from "./voiceStyle";
-import { isEqual, map, method, isNumber, range, sortBy, uniq } from "lodash-es";
+import { isEqual, map, method, isNumber, range, sortBy, sum } from "lodash-es";
 import { default as BuefyColor } from "buefy/src/utils/color";
 import type { RowStart, Scene, SceneLine, ScreenKind, SyllableKind } from "./scene";
 // This import must stay type-only,
@@ -1885,56 +1885,130 @@ function shownFrom(screen: LyricsScreen): Timestamp {
   );
 }
 
-/**
- * The screens joined by chains of overlaps between different voices, with the index of each
- * screen's voice. Overlaps within a voice don't join screens, since a voice's staggered screens
- * would otherwise chain most of a song together.
- */
-function crossVoiceOverlapGroups(
-  renders: VoiceTrackRender[],
-): { screen: LyricsScreen; voice: number }[][] {
-  const unplaced = new Set(
-    renders.flatMap((render, voice) => render.screens.map((screen) => ({ screen, voice }))),
-  );
-  const groups: { screen: LyricsScreen; voice: number }[][] = [];
-  for (const seed of unplaced) {
-    unplaced.delete(seed);
-    const group = [seed];
-    for (const { screen, voice } of group) {
-      for (const other of unplaced) {
-        if (other.voice !== voice && screensOverlapInTime(screen, other.screen)) {
-          unplaced.delete(other);
-          group.push(other);
-        }
-      }
-    }
-    groups.push(group);
-  }
-  return groups;
+type Lane = { top: number; height: number };
+
+// Screens of one voice that share a lane.
+interface LaneUnit {
+  voice: number;
+  screens: LyricsScreen[];
+  // The height of the unit's tallest block.
+  need: number;
+  lane: Lane | null;
 }
 
 /**
- * Per-voice vertical lanes (the "centered alone, lanes when overlapping" layout).
- * Screens joined by overlaps between voices share the height between the voices in that group
- * (the first voice on top), so simultaneous voices stack as separate blocks instead of letting
- * libass's collision-avoidance interleave them, and the lanes fill the screen.
- * Any other screen keeps its default full-height centered layout.
+ * Get the height of a screen's block, from the top of its first slot to the bottom of the glyphs in
+ * its last slot.
+ */
+function blockHeight(screen: LyricsScreen, { font, lineSpacing }: KaraokeOptions): number {
+  return (screen.slots - 1) * font.size * lineSpacing + font.size * GLYPH_BLOCK_RATIO;
+}
+
+/**
+ * Group each voice's screens into units that share a lane: a screen, then the staggered screens
+ * after it for as long as the unit and the staggered screen both overlap another voice.
+ * A staggered screen's early lines only fill the slots left by the previous screen's lines
+ * when both screens are in the same lane.
+ * Following a staggered screen that overlaps no other voice into a lane would put every screen
+ * staggered after it in that lane too, possibly down to the end of the song.
+ */
+function laneUnits(renders: VoiceTrackRender[]): LaneUnit[] {
+  const units: LaneUnit[] = [];
+  renders.forEach(({ screens, options }, voice) => {
+    const others = renders.flatMap((render, other) => (other === voice ? [] : render.screens));
+    let unit: LaneUnit | undefined;
+    let unitOverlaps = false;
+    for (const screen of screens) {
+      const overlaps = others.some((other) => screensOverlapInTime(screen, other));
+      if (unit && screen.staggered && overlaps && unitOverlaps) {
+        unit.screens.push(screen);
+        unit.need = Math.max(unit.need, blockHeight(screen, options));
+      } else {
+        unit = { voice, screens: [screen], need: blockHeight(screen, options), lane: null };
+        units.push(unit);
+        unitOverlaps = overlaps;
+      }
+    }
+  });
+  return units;
+}
+
+/**
+ * Check whether a screen of `a` and a screen of `b` are shown at the same time.
+ */
+function unitsOverlap(a: LaneUnit, b: LaneUnit): boolean {
+  return a.screens.some((screen) => b.screens.some((other) => screensOverlapInTime(screen, other)));
+}
+
+/**
+ * Get the lane of `unit`, between the lanes of the voices above and below it.
+ * Each voice that overlaps the unit gets the height its tallest overlapping block needs, plus an
+ * equal share of the height left over. When the voices need more than the canvas, every share
+ * shrinks in proportion.
+ * A lane in `placed` stays where it is, so the unit's lane only takes the height those lanes leave.
+ */
+function laneFor(unit: LaneUnit, overlapping: LaneUnit[], placed: Set<LaneUnit>): Lane {
+  const { height } = SUBTITLE_CANVAS;
+  const needs = new Map<number, number>([[unit.voice, unit.need]]);
+  for (const { voice, need } of overlapping) {
+    needs.set(voice, Math.max(needs.get(voice) ?? 0, need));
+  }
+  const voices = sortBy([...needs.keys()]);
+  const total = sum([...needs.values()]);
+  const share = (voice: number) =>
+    total <= height
+      ? needs.get(voice)! + (height - total) / voices.length
+      : (needs.get(voice)! * height) / total;
+  let top = sum(voices.filter((voice) => voice < unit.voice).map(share));
+  let bottom = top + share(unit.voice);
+
+  const fixed = overlapping.flatMap((other) =>
+    other.lane && placed.has(other) ? [{ voice: other.voice, lane: other.lane }] : [],
+  );
+  const upper = Math.max(
+    0,
+    ...fixed.filter(({ voice }) => voice < unit.voice).map(({ lane }) => lane.top + lane.height),
+  );
+  const lower = Math.min(
+    height,
+    ...fixed.filter(({ voice }) => voice > unit.voice).map(({ lane }) => lane.top),
+  );
+  top = Math.max(top, upper);
+  bottom = Math.min(bottom, lower);
+  if (bottom - top < unit.need) {
+    // The lane grows around its middle, as far as the placed lanes allow.
+    const grown = Math.max(0, Math.min(unit.need, lower - upper));
+    top = Math.min(Math.max((top + bottom) / 2 - grown / 2, upper), lower - grown);
+    bottom = top + grown;
+  }
+  return { top: Math.round(top), height: Math.round(bottom) - Math.round(top) };
+}
+
+/**
+ * Give a lane to each unit of screens that overlaps another voice, so that simultaneous voices
+ * stack as separate blocks, the first voice on top, instead of libass's collision avoidance
+ * interleaving them.
+ * The lanes are placed in the order their units appear, and a lane never moves for a later one.
+ * Any other screen keeps its full-height layout.
  * This runs on the automatic periods, so a stored period never moves a line to another height.
  */
 function assignVoiceLanes(renders: VoiceTrackRender[]): void {
-  for (const group of crossVoiceOverlapGroups(renders)) {
-    const voices = sortBy(uniq(group.map(({ voice }) => voice)));
-    if (voices.length < 2) {
-      continue;
+  const units = laneUnits(renders);
+  const placed = new Set<LaneUnit>();
+  const appears = (unit: LaneUnit) => shownFrom(unit.screens[0]);
+  for (const unit of sortBy(units, [appears, ({ voice }) => voice])) {
+    const overlapping = units.filter(
+      (other) => other.voice !== unit.voice && unitsOverlap(unit, other),
+    );
+    if (overlapping.length > 0) {
+      unit.lane = laneFor(unit, overlapping, placed);
     }
-    const height = SUBTITLE_CANVAS.height / voices.length;
-    for (const { screen, voice } of group) {
-      screen.verticalZone = { top: voices.indexOf(voice) * height, height };
-    }
+    placed.add(unit);
   }
-  // A staggered screen's early lines only fill the slots the previous screen's lines leave
-  // when both screens are laid out in the same lane, or both out of a lane.
-  // Moving the other screen too would move its own staggered neighbour, and so on down the song.
+  for (const { screens, lane } of units) {
+    screens.forEach((screen) => (screen.verticalZone = lane && { ...lane }));
+  }
+  // A staggered screen's early lines need the lane of the screen before it.
   for (const render of renders) {
     for (const [i, screen] of render.screens.entries()) {
       const previous = render.screens[i - 1];
