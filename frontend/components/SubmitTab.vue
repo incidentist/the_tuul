@@ -772,7 +772,7 @@
           horizontal
           style="margin-bottom: 0.5em"
         >
-          <track-select kind="backing" v-model="previewTrack" />
+          <track-select kind="backing" v-model="mediaStore.previewTrackSource" />
         </b-field>
         <b-field v-if="activeEffects.length > 0" horizontal style="margin-bottom: 0.5em">
           <template #label>
@@ -1124,8 +1124,6 @@ export default defineComponent({
       submitError: null as string | null,
       // The plugins that caused the last video to fail.
       failedPlugins: [] as { id: string; name: string }[],
-      // Which track the preview plays: "full" (with vocals) or the source of a backing track.
-      previewTrack: "full" as "full" | TrackSource,
       loudnessTargetRange: LOUDNESS_TARGET_RANGE,
       maxLimitingRange: MAX_LIMITING_RANGE,
       // Whether the preview plays the raised track at its original level. The video never does.
@@ -1344,7 +1342,7 @@ export default defineComponent({
       };
     },
     previewBacking(): Blob | null {
-      return this.mediaStore.trackFor("backing", this.previewTrack);
+      return this.mediaStore.trackFor("backing", this.mediaStore.previewTrackSource);
     },
     restoreGapsMessage(): string {
       return this.videoOptions.restoreGaps &&

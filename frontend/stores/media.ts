@@ -31,6 +31,7 @@ const MEDIA_LOCALSTORAGE_KEYS = [
   "media.songDuration",
   "media.runningSeparation",
   "media.renderTrackSource",
+  "media.previewTrackSource",
   "media.backgroundVideoOffset",
   "media.hintNote",
 ];
@@ -150,6 +151,8 @@ export const useMediaStore = defineStore("media", () => {
   // The pair the video renders with, as the user picked it, or the full song.
   // The full song only counts in advanced mode.
   const renderTrackSource = ref<"full" | TrackSource | null>(null);
+  // The pair whose backing track the Submit tab's preview plays, or the full song.
+  const previewTrackSource = ref<"full" | TrackSource>("full");
   const error = ref<string | null>(null);
   const separationStartTime = shallowRef<Date | null>(null);
 
@@ -539,6 +542,7 @@ export const useMediaStore = defineStore("media", () => {
   persistJsonRef("media.songDuration", songDuration);
   persistJsonRef("media.runningSeparation", runningSeparation);
   persistJsonRef("media.renderTrackSource", renderTrackSource);
+  persistJsonRef("media.previewTrackSource", previewTrackSource);
   persistJsonRef("media.backgroundVideoOffset", backgroundVideoOffset);
   persistJsonRef("media.hintNote", hintNote);
 
@@ -569,6 +573,7 @@ export const useMediaStore = defineStore("media", () => {
     hintNote.value = null;
     trackPairs.value = null;
     renderTrackSource.value = null;
+    previewTrackSource.value = "full";
     timingsFile.value = null;
     lyricsFile.value = null;
     backingTrackFile.value = null;
@@ -615,6 +620,7 @@ export const useMediaStore = defineStore("media", () => {
     separationModel,
     trackPairs,
     renderTrackSource,
+    previewTrackSource,
     separatedTrack,
     videoVocals,
     vocalSources,
