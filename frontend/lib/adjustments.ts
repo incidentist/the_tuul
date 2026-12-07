@@ -527,21 +527,19 @@ export function displayQuickLinesEarly(
     }
     // The lines that start in the first two slots leave early,
     // or fewer, so that a line stays below them.
-    // The next screen's lines whose rows all lie in the slots they leave take their place.
+    // The next screen's lines whose rows all lie above that line take their place,
+    // in the slots the leaving lines free and in the slots spacers hold.
     const leaving = range(screen.lines.length - 1).filter(
       (j) => screen.slotOf(j) < Math.min(2, screen.slotOf(screen.lines.length - 1)),
     );
-    if (leaving.length === 0) {
-      continue;
-    }
-    const leavingSlots = screen.endSlotOf(leaving[leaving.length - 1]);
+    const lineAfterEarlyRemovals = screen.lines[leaving.length];
+    const leavingSlots = screen.slotOf(leaving.length);
     const earlyDisplayLines = nextScreen.lines.filter(
       (_, j) => nextScreen.endSlotOf(j) <= leavingSlots,
     );
     if (earlyDisplayLines.length === 0) {
       continue;
     }
-    const lineAfterEarlyRemovals = screen.lines[leaving.length];
     // Remove the leaving lines when the line after them is halfway done singing
     const singStart = lineAfterEarlyRemovals.singTimestamp;
     const singDuration = lineAfterEarlyRemovals.endTimestamp - singStart;

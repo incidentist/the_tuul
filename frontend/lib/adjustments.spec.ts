@@ -768,7 +768,10 @@ describe("fast lines display early by slot", () => {
     });
   });
 
-  it("leaves a screen alone when only spacers are in those slots", () => {
+  it("lets the next screen's lines take the slots that only spacers hold", () => {
+    const options = DEFAULT_OPTIONS;
+    const top = (screen: LyricsScreen, slot: number) =>
+      screen.getLineY(slot, options.font.size, options.verticalAlignment, options);
     const [, first, second] = stagger([
       { text: "one\n", start: 1, spacersBefore: 2 },
       { text: "two\n\n", start: 2 },
@@ -776,7 +779,8 @@ describe("fast lines display early by slot", () => {
       { text: "four", start: 4 },
     ]);
     expect(first.lines.map((line) => line.customDisplayEndTime)).toEqual([undefined, undefined]);
-    expect(second.staggered).toBe(false);
+    expect(second.lines.map((line) => line.customDisplayStartTime)).toEqual([1.75, 1.75]);
+    expect([0, 1].map((slot) => top(second, slot))).toEqual([top(first, 0), top(first, 1)]);
   });
 
   describe("with lines of several rows", () => {
@@ -807,6 +811,18 @@ describe("fast lines display early by slot", () => {
         undefined,
       ]);
       expect(second.lines.map((line) => line.customDisplayStartTime)).toEqual([2.75, 2.75]);
+      expect(second.earlySlots).toBe(2);
+    });
+
+    it("counts a spacer below the leaving lines among the slots the next screen's lines take", () => {
+      const [, first, second] = staggerRows([
+        { text: "one\n", start: 1 },
+        { text: "two\n\n", start: 2, spacersBefore: 1 },
+        { text: words(12) + "\n", start: 3 },
+        { text: "four", start: 4 },
+      ]);
+      expect(first.lines.map((line) => line.customDisplayEndTime)).toEqual([2.5, undefined]);
+      expect(second.lines.map((line) => line.customDisplayStartTime)).toEqual([2.75, undefined]);
       expect(second.earlySlots).toBe(2);
     });
 
