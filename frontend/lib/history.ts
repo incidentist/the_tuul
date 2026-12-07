@@ -1,6 +1,7 @@
 import { TimedSegment } from "@/lib/timedSegments";
 import { VoiceId } from "@/lib/voices";
 import { TabId } from "@/lib/tabRoute";
+import { IS_MAC } from "@/lib/platform";
 
 type SegmentsByVoice = Record<VoiceId, TimedSegment[]>;
 
@@ -186,8 +187,6 @@ function cyrb53(text: string): number {
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   return 4294967296 * (2097151 & h2) + (h1 >>> 0);
 }
-
-const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 export const SHORTCUT_MODIFIER = IS_MAC ? "Cmd" : "Ctrl";
 export const UNDO_SHORTCUT = `${SHORTCUT_MODIFIER}+Z`;

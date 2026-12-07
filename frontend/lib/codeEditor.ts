@@ -10,6 +10,7 @@ import {
   keymap,
 } from "@codemirror/view";
 import { search, searchKeymap } from "@codemirror/search";
+import { IS_WINDOWS } from "@/lib/platform";
 
 // Marks the changes that don't come from the user, so the update listener doesn't record them.
 export const programmatic = Annotation.define<boolean>();
@@ -40,8 +41,6 @@ const SEARCH_PHRASES = {
 export function findAndReplace(): Extension {
   return [search({ top: true }), EditorState.phrases.of(SEARCH_PHRASES), keymap.of(searchKeymap)];
 }
-
-const IS_WINDOWS = typeof navigator !== "undefined" && /^Win/.test(navigator.platform);
 
 /**
  * Text with every line break as CRLF.
