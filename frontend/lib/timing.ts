@@ -44,6 +44,7 @@ import {
 } from "./screenSlots";
 import { withFallbackFonts } from "./fonts";
 import { wrapScreens } from "./lineRows";
+import { minimumLead } from "./lineLeads";
 import { FontLibrary } from "./textWidth";
 import {
   applyVoiceStyle,
@@ -1718,6 +1719,7 @@ function createAutomaticScreens(
   const compiled = tracks.map(({ segments }) =>
     denormalizeTimestamps(compileLyricTimings(resolveStarts(segments)), songDuration),
   );
+  const minLead = minimumLead(compiled);
   const primary = tracks[0].options;
   const quickStart = quickStartDelay(firstStarts(compiled), primary);
   const counted = compiled.map((screens, i) => {
@@ -1745,7 +1747,7 @@ function createAutomaticScreens(
     }
     wrapScreens(screens, options, titleScreenOptions(options), fonts);
     if (options.addStaggeredLines) {
-      screens = displayQuickLinesEarly(screens, options);
+      screens = displayQuickLinesEarly(screens, options, minLead);
     }
     screens = addOverlappingCountIns(screens, options);
     if (tracks.length === 1 && options.instrumentalThreshold > 0) {

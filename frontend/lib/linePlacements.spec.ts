@@ -170,7 +170,7 @@ describe("placeLines with staggered lines and voice lanes", () => {
     { text: "e\n", start: 7.5, end: 8.4 },
     { text: "f", start: 8.5, end: 9.4 },
   ];
-  const ben: TimedSegment[] = [{ text: "z", start: 4, end: 5 }];
+  const ben: TimedSegment[] = [{ text: "z", start: 4, end: 4.5 }];
 
   for (const verticalAlignment of [
     VerticalAlignment.Top,

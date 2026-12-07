@@ -362,6 +362,7 @@ describe("overlapping count-ins", () => {
     displayQuickLinesEarly(
       denormalizeTimestamps([new LyricsScreen(), ...compileLyricTimings(segments)], 60.0),
       options,
+      0,
     );
 
   it("give a line too close to the previous one its last mark", () => {
@@ -647,7 +648,7 @@ test("fast lines display early", () => {
   ];
   screens[1].startTimestamp = 0;
   const denormalizedScreens = denormalizeTimestamps(screens, 4);
-  const adjustedScreens = displayQuickLinesEarly(denormalizedScreens, DEFAULT_OPTIONS);
+  const adjustedScreens = displayQuickLinesEarly(denormalizedScreens, DEFAULT_OPTIONS, 0);
   expect(adjustedScreens[1].lines[0].customDisplayEndTime).toBe(2.5);
   expect(adjustedScreens[2].lines[0].customDisplayStartTime).toBe(2.75);
 });
@@ -658,7 +659,7 @@ describe("fast lines display early by slot", () => {
       [new LyricsScreen(), ...compileLyricTimings(segments)],
       6,
     );
-    return displayQuickLinesEarly(screens, DEFAULT_OPTIONS);
+    return displayQuickLinesEarly(screens, DEFAULT_OPTIONS, 0);
   };
 
   it("counts a spacer among the slots that leave early", () => {
@@ -690,7 +691,7 @@ describe("fast lines display early by slot", () => {
       ),
       options,
     );
-    const [, first, second] = displayQuickLinesEarly([new LyricsScreen(), ...screens], options);
+    const [, first, second] = displayQuickLinesEarly([new LyricsScreen(), ...screens], options, 0);
     expect(second.lines[0].timestamp).toBe(4.5);
     expect(first.lines[0].customDisplayEndTime).toBeUndefined();
     expect(second.staggered).toBe(false);
@@ -714,7 +715,7 @@ describe("fast lines display early by slot", () => {
       ),
       options,
     );
-    const [, first, second] = displayQuickLinesEarly([new LyricsScreen(), ...screens], options);
+    const [, first, second] = displayQuickLinesEarly([new LyricsScreen(), ...screens], options, 0);
     expect(first.lines[1].timestamp).toBe(2);
     expect(first.lines[0].customDisplayEndTime).toBe(3.5);
     expect(second.lines[0].customDisplayStartTime).toBe(3.75);
@@ -744,6 +745,7 @@ describe("fast lines display early by slot", () => {
         8,
       ),
       options,
+      0,
     );
 
     it("returns the screen after next to its own layout", () => {
@@ -783,6 +785,83 @@ describe("fast lines display early by slot", () => {
     expect([0, 1].map((slot) => top(second, slot))).toEqual([top(first, 0), top(first, 1)]);
   });
 
+  describe("with a minimum lead", () => {
+    const staggerWithLead = (segments: TimedSegment[], minLead: number) =>
+      displayQuickLinesEarly(
+        denormalizeTimestamps([new LyricsScreen(), ...compileLyricTimings(segments)], 10),
+        DEFAULT_OPTIONS,
+        minLead,
+      );
+    // "two" stays and is three quarters sung at 5, so "three" appears at 5 at the latest.
+    const leavingLine: TimedSegment[] = [
+      { text: "one\n", start: 1, end: 2 },
+      { text: "two\n\n", start: 2, end: 6 },
+      { text: "three\n", start: 6.5, end: 7 },
+      { text: "four", start: 7, end: 8 },
+    ];
+
+    it("shows an early line the minimum lead before its singing, and removes the leaving line then", () => {
+      const [, first, second] = staggerWithLead(leavingLine, 3);
+      expect(second.lines[0].customDisplayStartTime).toBe(3.5);
+      expect(first.lines[0].customDisplayEndTime).toBe(3.5);
+    });
+
+    it("shows an early line at three quarters of the line that stays when that is earlier", () => {
+      const [, first, second] = staggerWithLead(leavingLine, 1);
+      expect(second.lines[0].customDisplayStartTime).toBe(5);
+      expect(first.lines[0].customDisplayEndTime).toBe(4);
+    });
+
+    it("never shows an early line before the leaving lines have been sung", () => {
+      const [, first, second] = staggerWithLead(leavingLine, 6);
+      expect(second.lines[0].customDisplayStartTime).toBe(2);
+      expect(first.lines[0].customDisplayEndTime).toBe(2);
+    });
+
+    it("never shows an early line in slots that only spacers hold before the previous screen starts", () => {
+      const [, , first, second] = staggerWithLead(
+        [
+          { text: "zero\n\n", start: 0.5, end: 1 },
+          { text: "one\n\n", start: 1, end: 5, spacersBefore: 1 },
+          { text: "two\n", start: 5.5, end: 6 },
+          { text: "three", start: 6, end: 7 },
+        ],
+        6,
+      );
+      expect(first.startTimestamp).toBe(1);
+      expect(second.lines.map((line) => line.customDisplayStartTime)).toEqual([1, undefined]);
+    });
+
+    it("uses six typical syllables of the song as the minimum lead in a full layout", () => {
+      // Every syllable lasts a quarter second, so the minimum lead is 1.5 s.
+      const sung = (start: number, count: number, after: string): TimedSegment[] =>
+        Array.from({ length: count }, (_, i) => ({
+          text: i < count - 1 ? "la_" : `la${after}`,
+          start: start + i * 0.25,
+          end: start + (i + 1) * 0.25,
+        }));
+      const options: KaraokeOptions = {
+        ...DEFAULT_OPTIONS,
+        countInMode: "none",
+        instrumentalThreshold: 0,
+      };
+      const screens = createScreens(
+        [
+          ...sung(10, 4, "\n"),
+          ...sung(11, 16, "\n\n"),
+          ...sung(15.25, 4, "\n"),
+          ...sung(16.25, 4, ""),
+        ],
+        30,
+        "",
+        "",
+        options,
+      );
+      const lines = screens.filter(({ kind }) => kind === "lyrics").flatMap(({ lines }) => lines);
+      expect(lines[2].customDisplayStartTime).toBe(13.75);
+    });
+  });
+
   describe("with lines of several rows", () => {
     // At size 20, every character is 10 wide, so twelve of these words take two rows.
     const fonts = HALF_FONTS;
@@ -794,7 +873,7 @@ describe("fast lines display early by slot", () => {
         6,
       );
       wrapScreens(screens, options, [], fonts);
-      return displayQuickLinesEarly(screens, options);
+      return displayQuickLinesEarly(screens, options, 0);
     };
 
     it("lets a line leave with all its rows, and fills them with the next screen's lines", () => {
@@ -1018,7 +1097,8 @@ describe("stored display periods", () => {
     const options: KaraokeOptions = { ...plain, addTitleScreen: true, addStaggeredLines: true };
     const [a, b] = lines(createScreens(segments, 30, "T", "A", options));
 
-    expect([a.customDisplayEndTime, b.customDisplayEndTime]).toEqual([20, 12.5]);
+    // "b" leaves once it has been sung, for "d" to appear as close to its minimum lead as it can.
+    expect([a.customDisplayEndTime, b.customDisplayEndTime]).toEqual([20, 12]);
   });
 
   it("end the title screen at the earliest stored start", () => {
