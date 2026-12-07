@@ -96,12 +96,15 @@ export async function enableAdvancedMode(page: Page): Promise<void> {
 }
 
 /**
- * Opens a collapsed settings section on the Submit tab, and waits for its animation to end.
+ * Open a settings section on the Submit tab, unless it is already open, and wait for its
+ * animation to end.
  * During the animation, a forced click on a switch in the section may hit the header instead.
  */
 export async function openSettingsSection(page: Page, name: string): Promise<void> {
   const header = page.getByRole("button", { name, exact: true });
-  await header.click();
+  if ((await header.getAttribute("aria-expanded")) !== "true") {
+    await header.click();
+  }
   await expect(header).toHaveAttribute("aria-expanded", "true");
   const body = page.locator(`[id="${await header.getAttribute("aria-controls")}"]`);
   await expect.poll(() => body.evaluate((el) => el.getAnimations().length)).toBe(0);

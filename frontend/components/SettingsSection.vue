@@ -24,9 +24,13 @@
 </template>
 
 <script lang="ts">
-import { defineComponent } from "vue";
+import { defineComponent, ref } from "vue";
 import ViewportTooltip from "@/components/ViewportTooltip.vue";
+import { persistJsonRef } from "@/lib/persistence";
 import { slide } from "@/lib/slide";
+
+const openSections = ref<Record<string, boolean>>({});
+persistJsonRef("settingsSections.open", openSections);
 
 /**
  * A titled group of settings that a click on its header opens or collapses.
@@ -40,7 +44,7 @@ export default defineComponent({
     initiallyOpen: { type: Boolean, default: false },
   },
   data() {
-    return { open: this.initiallyOpen };
+    return { open: openSections.value[this.id] ?? this.initiallyOpen };
   },
   mounted() {
     if (!this.open) {
@@ -49,6 +53,7 @@ export default defineComponent({
   },
   watch: {
     open(open: boolean) {
+      openSections.value[this.id] = open;
       slide(this.$refs.body as HTMLElement, open);
     },
   },

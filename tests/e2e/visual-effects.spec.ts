@@ -167,10 +167,7 @@ test.beforeAll(async () => {
 });
 
 async function openInstallDialog(page: Page): Promise<Locator> {
-  const section = page.getByRole("button", { name: "Plugins", exact: true });
-  if ((await section.getAttribute("aria-expanded")) === "false") {
-    await openSettingsSection(page, "Plugins");
-  }
+  await openSettingsSection(page, "Plugins");
   const dialog = page.getByRole("dialog", { name: "Install a plugin" });
   await expect(dialog).toBeHidden();
   // A dialog reopened during its closing animation would close again.
