@@ -211,6 +211,17 @@
               </viewport-tooltip> </template
             ><b-switch v-model="videoOptions.useStoredDisplayPeriods"></b-switch
           ></b-field>
+          <b-field v-if="advancedStore.isAdvanced" horizontal>
+            <template #label>
+              Show Lanes and Pages
+              <viewport-tooltip
+                wide
+                label="Draw each voice's lanes and pages over the preview, and shade the slots held by spacers. The video is not affected."
+              >
+                <b-icon size="is-small" icon="circle-question"></b-icon>
+              </viewport-tooltip> </template
+            ><b-switch v-model="showLayoutPages"></b-switch
+          ></b-field>
         </settings-section>
         <settings-section title="Background" id="background" initially-open>
           <file-upload
@@ -1027,6 +1038,8 @@ import {
   reuseProbe,
   showsDebugEffects,
   showsLayoutBoxes,
+  rememberShowsLayoutPages,
+  showsLayoutPages,
   withEffectEvents,
 } from "@/lib/effects/pipeline";
 import { AudioSources, EffectFeatures, loadFeatures } from "@/lib/effects/features";
@@ -1150,6 +1163,7 @@ export default defineComponent({
       // The tab stays mounted while it is hidden.
       isShown: false,
       showLayoutBoxes: showsLayoutBoxes(),
+      showLayoutPages: showsLayoutPages(),
       // The layout probe document, as of when the tab was last visible.
       layoutProbeDocument: null as LayoutProbeDocument | null,
       // The last probe that finished, which may be of an older document.
@@ -1181,6 +1195,9 @@ export default defineComponent({
     this.scheduleProbe = debounce(this.scheduleProbe, 500);
   },
   watch: {
+    showLayoutPages(shows: boolean) {
+      rememberShowsLayoutPages(shows);
+    },
     songFile: {
       handler() {
         this.restoredPreviewPlayhead = this.mediaStore.previewPlayhead;
@@ -1519,7 +1536,17 @@ export default defineComponent({
         : subtitles;
     },
     previewOverlay(): LayoutOverlay | null {
-      return this.showLayoutBoxes && this.previewProbed ? layoutOverlay(this.previewProbed) : null;
+      const boxes =
+        this.showLayoutBoxes && this.previewProbed ? layoutOverlay(this.previewProbed) : null;
+      // The pages are only laid out while the tab is shown, or every timing tap would lay them out.
+      const pages =
+        this.advancedStore.isAdvanced && this.showLayoutPages && this.isShown
+          ? this.timingsStore.layoutPages()
+          : [];
+      if (!boxes && pages.length === 0) {
+        return null;
+      }
+      return { boxes: boxes?.boxes ?? [], pages, caption: boxes?.caption ?? "" };
     },
   },
   methods: {

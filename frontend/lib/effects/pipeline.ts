@@ -15,6 +15,9 @@ import type { ActiveEffect } from "./settings";
 // Set this in local storage to draw each syllable's box over the Submit preview.
 const LAYOUT_BOXES_KEY = "toul:layout-boxes";
 
+// Set in local storage while the Submit preview draws each voice's pages and lanes.
+const LAYOUT_PAGES_KEY = "toul:layout-pages";
+
 // Set this in local storage to show the debugging effects on the Submit tab.
 const DEBUG_EFFECTS_KEY = "toul:debug-effects";
 
@@ -39,6 +42,25 @@ function hasLocalStorageKey(key: string): boolean {
 
 export function showsLayoutBoxes(): boolean {
   return hasLocalStorageKey(LAYOUT_BOXES_KEY);
+}
+
+export function showsLayoutPages(): boolean {
+  return hasLocalStorageKey(LAYOUT_PAGES_KEY);
+}
+
+/**
+ * Remember whether the Submit preview draws each voice's pages and lanes, in this browser.
+ */
+export function rememberShowsLayoutPages(shows: boolean) {
+  try {
+    if (shows) {
+      localStorage.setItem(LAYOUT_PAGES_KEY, "1");
+    } else {
+      localStorage.removeItem(LAYOUT_PAGES_KEY);
+    }
+  } catch {
+    // Without local storage, the choice lasts until the page is reloaded.
+  }
 }
 
 export function showsDebugEffects(): boolean {
@@ -243,7 +265,7 @@ export function layoutOverlay(probed: ProbedLayout): LayoutOverlay {
     const { shownFrom, shownUntil, countIn } = syllables[i];
     return box ? [{ ...box, start, end, shownFrom, shownUntil, countIn }] : [];
   });
-  return { boxes, caption: probeCaption(probed) };
+  return { boxes, pages: [], caption: probeCaption(probed) };
 }
 
 /**

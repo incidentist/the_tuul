@@ -18,6 +18,8 @@ import {
   VoiceTrack,
 } from "@/lib/timing";
 import { LinePlacement, placeLines } from "@/lib/linePlacements";
+import { overlayPages } from "@/lib/overlayPages";
+import type { OverlayPage } from "@/lib/effects/layoutOverlay";
 import { songOffset, titleFrameTime } from "@/lib/screenSlots";
 import {
   BackwardTime,
@@ -532,6 +534,33 @@ export const useTimingsStore = defineStore("timings", {
         console.error("Failed to compute the audio delay", e);
         return 0;
       }
+    },
+
+    /**
+     * Get every voice's lyrics pages, as the debug overlay of the Submit preview draws them.
+     */
+    layoutPages() {
+      return (): OverlayPage[] => {
+        const mediaStore = useMediaStore();
+        const tracks = this.voiceTracks();
+        if (tracks.length === 0) {
+          return [];
+        }
+        try {
+          return overlayPages(
+            layOutVoices(
+              tracks,
+              mediaStore.songDuration ?? 0,
+              mediaStore.songTitle ?? "",
+              mediaStore.songArtist ?? "",
+              useSettingsStore().fonts,
+            ),
+          );
+        } catch (e) {
+          console.error("Failed to lay out the pages for the overlay", e);
+          return [];
+        }
+      };
     },
 
     timeMap(): TimeMap {
