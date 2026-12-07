@@ -121,6 +121,10 @@ export default defineComponent({
           // Enter only breaks the line, without copying the indentation.
           keymap.of([{ key: "Enter", run: insertNewline }, ...defaultKeymap]),
           EditorView.lineWrapping,
+          // Windows edit controls, such as Karaoke Builder Studio's, break lines only at CRLF.
+          EditorView.clipboardOutputFilter.of((text) =>
+            navigator.userAgent.includes("Windows") ? text.replaceAll("\n", "\r\n") : text,
+          ),
           EditorView.contentAttributes.of({
             "aria-label": "Lyrics",
             spellcheck: "false",
