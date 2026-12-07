@@ -937,7 +937,11 @@ export class LyricsScreen {
     // When confined to a lane (overlapping another voice), center the lines within the
     // lane regardless of the global alignment, so each voice stays a contiguous block.
     if (this.verticalZone) {
-      firstLineTopMargin = this.middle - blockHeight / 2;
+      // A block taller than its lane spills out of the lane, but stays inside the canvas.
+      firstLineTopMargin = Math.max(
+        0,
+        Math.min(this.middle - blockHeight / 2, SUBTITLE_CANVAS.height - blockHeight),
+      );
     } else {
       switch (alignment) {
         case VerticalAlignment.Top:

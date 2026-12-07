@@ -1237,6 +1237,14 @@ describe("multi-voice vertical lanes", () => {
     expect(screen.getLineY(0, 20)).toBe(46);
   });
 
+  it("keeps a block taller than its lane inside the canvas", () => {
+    const screen = new LyricsScreen([new LyricsLine([new LyricSegment("a", 1, 2)])]);
+    screen.slotCount = 5;
+    screen.verticalZone = { top: 0, height: 100 };
+    // Centred on the lane's middle, the 142.4 tall block would start 21 above the canvas.
+    expect(screen.getLineY(0, 20)).toBe(0);
+  });
+
   it("keeps a screen's spacers inside a lane", () => {
     const line = new LyricsLine([new LyricSegment("a", 1, 2)]);
     line.slot = 1;
