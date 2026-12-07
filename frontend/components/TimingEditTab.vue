@@ -87,6 +87,7 @@ import {
   minimalChange,
   programmatic,
   restoreScrollWhenShown,
+  windowsLineBreaksOnCopy,
 } from "@/lib/codeEditor";
 import { timingsMarkup } from "@/lib/timingsMarkup";
 
@@ -146,6 +147,7 @@ export default defineComponent({
         doc: this.draft,
         extensions: [
           findAndReplace(),
+          windowsLineBreaksOnCopy(),
           undoHistory.of(history()),
           keymap.of([...historyKeymap, ...defaultKeymap]),
           lineNumbers(),

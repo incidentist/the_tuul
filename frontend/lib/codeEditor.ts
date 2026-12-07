@@ -41,6 +41,24 @@ export function findAndReplace(): Extension {
   return [search({ top: true }), EditorState.phrases.of(SEARCH_PHRASES), keymap.of(searchKeymap)];
 }
 
+const IS_WINDOWS = typeof navigator !== "undefined" && /^Win/.test(navigator.platform);
+
+/**
+ * Text with every line break as CRLF.
+ */
+export function toCrLf(text: string): string {
+  return text.replace(/\r?\n/g, "\r\n");
+}
+
+/**
+ * Copies and cuts with CRLF line breaks on Windows, as a textarea does there. CodeMirror writes
+ * the clipboard itself, which the browser leaves with bare LFs, and some Windows apps, such as
+ * Karaoke Builder Studio, then paste every line as one.
+ */
+export function windowsLineBreaksOnCopy(isWindows = IS_WINDOWS): Extension {
+  return isWindows ? EditorView.clipboardOutputFilter.of(toCrLf) : [];
+}
+
 /**
  * The smallest change that turns `from` into `to`, so the selection and scroll outside it hold.
  */

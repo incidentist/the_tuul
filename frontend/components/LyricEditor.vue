@@ -17,6 +17,7 @@ import {
   minimalChange,
   programmatic,
   restoreScrollWhenShown,
+  windowsLineBreaksOnCopy,
 } from "@/lib/codeEditor";
 
 import {
@@ -118,6 +119,7 @@ export default defineComponent({
             }),
           ),
           findAndReplace(),
+          windowsLineBreaksOnCopy(),
           // Enter only breaks the line, without copying the indentation.
           keymap.of([{ key: "Enter", run: insertNewline }, ...defaultKeymap]),
           EditorView.lineWrapping,
