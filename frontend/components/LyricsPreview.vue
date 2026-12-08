@@ -156,7 +156,7 @@ export default defineComponent({
       const [voice] = line.voices;
       const render = layout.renders[layout.voices.indexOf(voice)];
       const head = layout.heads[voice]?.[line.indexByVoice[voice]];
-      return render && head !== undefined ? previewTimes(render, head) : null;
+      return render && head !== undefined ? previewTimes(layout.renders, render, head) : null;
     },
     frames(): { key: FrameKey; label: string; time: number | null; placeholder: string }[] {
       const times = this.times;

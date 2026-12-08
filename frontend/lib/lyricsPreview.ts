@@ -1,6 +1,6 @@
 // The Lyrics tab's preview of the pages around the cursor's line.
 
-import { maxBy, sortBy } from "lodash-es";
+import { max, maxBy, min, sortBy } from "lodash-es";
 import { LyricsLine, LyricsScreen, VoiceTrackRender, resolveStarts } from "@/lib/timing";
 import { TimedSegment, segmentWord, splitLines } from "@/lib/timedSegments";
 import { DEFAULT_VOICE_ID, TAG_PATTERN, VoiceId, parseMembers } from "@/lib/voices";
@@ -328,21 +328,38 @@ export interface PreviewTimes {
   next: number | null;
 }
 
+function lyricsPages(render: VoiceTrackRender): LyricsScreen[] {
+  return render.screens.filter((screen) => screen.kind === "lyrics");
+}
+
 /**
- * Get the times of the frames around the line that starts at segment `headIndex` of `render`:
- * the previous page and the next page as `pageTime` picks them, and the line's own page when the
- * line has appeared.
- * Returns null when the render draws no such line.
+ * Get the times of the frames around the line that starts at segment `headIndex` of `render`.
+ * The current frame shows the line's page when the line has appeared.
+ * The previous frame shows the latest page before the current frame,
+ * and the next frame shows the earliest page after the current frame,
+ * out of the pages of every voice in `renders`.
+ * A page is placed at its `pageTime`.
+ * The line's own page is never the previous or the next page.
+ * Returns null when `render` draws no such line.
  */
-export function previewTimes(render: VoiceTrackRender, headIndex: number): PreviewTimes | null {
-  const pages = render.screens.filter((screen) => screen.kind === "lyrics");
-  for (const [p, page] of pages.entries()) {
+export function previewTimes(
+  renders: VoiceTrackRender[],
+  render: VoiceTrackRender,
+  headIndex: number,
+): PreviewTimes | null {
+  for (const page of lyricsPages(render)) {
     const line = page.lines.find((candidate) => candidate.headIndex === headIndex);
     if (line) {
+      const current = appearedAt(line, page);
+      const pageTimes = renders.flatMap((other) =>
+        lyricsPages(other).flatMap((candidate) =>
+          candidate === page ? [] : [pageTime(candidate)],
+        ),
+      );
       return {
-        previous: p > 0 ? pageTime(pages[p - 1]) : null,
-        current: appearedAt(line, page),
-        next: p < pages.length - 1 ? pageTime(pages[p + 1]) : null,
+        previous: max(pageTimes.filter((time) => time < current)) ?? null,
+        current,
+        next: min(pageTimes.filter((time) => time > current)) ?? null,
       };
     }
   }

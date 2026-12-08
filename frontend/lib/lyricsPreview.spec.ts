@@ -3,6 +3,7 @@ import {
   documentLines,
   lineAt,
   lineHeads,
+  PreviewTimes,
   previewDuration,
   previewTimes,
   withStandInTimings,
@@ -241,9 +242,16 @@ describe("previewTimes", () => {
   ];
   const [render] = layOutVoices([{ voice: "", segments, options }], 40, "", "");
 
+  /**
+   * Get the preview times of a song with `track` as its only voice.
+   */
+  function singleVoiceTimes(track: VoiceTrackRender, headIndex: number): PreviewTimes | null {
+    return previewTimes([track], track, headIndex);
+  }
+
   it("shows the line's page when the line appears, and the pages around it whole", () => {
     const [, second, third] = render.screens;
-    const times = previewTimes(render, 3)!;
+    const times = singleVoiceTimes(render, 3)!;
 
     expect(times.current).toBeGreaterThan(second.startTimestamp!);
     expect(times.current).toBeLessThan(second.startTimestamp! + 1);
@@ -252,64 +260,87 @@ describe("previewTimes", () => {
   });
 
   it("has no previous page on the first page, and no next page on the last", () => {
-    expect(previewTimes(render, 0)?.previous).toBeNull();
-    expect(previewTimes(render, 4)?.next).toBeNull();
+    expect(singleVoiceTimes(render, 0)?.previous).toBeNull();
+    expect(singleVoiceTimes(render, 4)?.next).toBeNull();
   });
 
   it("finds nothing for a segment that starts no line", () => {
-    expect(previewTimes(render, 1)).toBeNull();
+    expect(singleVoiceTimes(render, 1)).toBeNull();
   });
 
   /**
-   * Get a render of one line on a first page, then a page of lines shown over the periods given.
+   * Get a render of pages of lines, each line shown over the period given.
    */
-  function renderWithPage(periods: [number, number][]): VoiceTrackRender {
-    const line = (headIndex: number, from: number, until: number) => {
-      const shown = new LyricsLine([new LyricSegment("lo", from, until)]);
-      shown.headIndex = headIndex;
-      shown.customDisplayStartTime = from;
-      shown.customDisplayEndTime = until;
-      return shown;
-    };
-    const first = new LyricsScreen([line(0, 0, 5)]);
-    first.startTimestamp = 0;
-    const page = new LyricsScreen(periods.map(([from, until], i) => line(i + 1, from, until)));
-    page.startTimestamp = periods[0][0];
-    return { voice: "", styleName: "V0", displayParams: {}, screens: [first, page], options };
+  function renderOf(...pages: [number, number][][]): VoiceTrackRender {
+    let headIndex = 0;
+    const screens = pages.map((periods) => {
+      const page = new LyricsScreen(
+        periods.map(([from, until]) => {
+          const line = new LyricsLine([new LyricSegment("lo", from, until)]);
+          line.headIndex = headIndex++;
+          line.customDisplayStartTime = from;
+          line.customDisplayEndTime = until;
+          return line;
+        }),
+      );
+      page.startTimestamp = periods[0][0];
+      return page;
+    });
+    return { voice: "", styleName: "V0", displayParams: {}, screens, options };
   }
 
   it("shows the next page once its lines are all shown", () => {
-    const times = previewTimes(
-      renderWithPage([
+    const pages = renderOf(
+      [[0, 5]],
+      [
         [10, 20],
         [12, 20],
         [11, 20],
-      ]),
-      0,
-    )!;
-    expect(times.next).toBeCloseTo(12.02);
+      ],
+    );
+    expect(singleVoiceTimes(pages, 0)?.next).toBeCloseTo(12.02);
   });
 
   it("shows the next page when the largest number of its lines are shown", () => {
-    const times = previewTimes(
-      renderWithPage([
+    const pages = renderOf(
+      [[0, 5]],
+      [
         [10, 14],
         [14, 20],
         [15, 20],
-      ]),
-      0,
-    )!;
-    expect(times.next).toBeCloseTo(15.02);
+      ],
+    );
+    expect(singleVoiceTimes(pages, 0)?.next).toBeCloseTo(15.02);
   });
 
   it("shows the next page's first line when no two of its lines are shown together", () => {
-    const times = previewTimes(
-      renderWithPage([
+    const pages = renderOf(
+      [[0, 5]],
+      [
         [10, 14],
         [14, 20],
-      ]),
-      0,
-    )!;
-    expect(times.next).toBeCloseTo(10.02);
+      ],
+    );
+    expect(singleVoiceTimes(pages, 0)?.next).toBeCloseTo(10.02);
+  });
+
+  it("never takes the line's own page as the next page", () => {
+    const pages = renderOf(
+      [[0, 5]],
+      [
+        [10, 20],
+        [12, 20],
+      ],
+    );
+    expect(singleVoiceTimes(pages, 1)?.next).toBeNull();
+  });
+
+  it("shows the page changes of every voice around the line", () => {
+    const ana = renderOf([[0, 9]], [[10, 20]]);
+    const ben = renderOf([[4, 11]], [[14, 20]]);
+    const times = previewTimes([ana, ben], ana, 1)!;
+
+    expect(times.previous).toBeCloseTo(4.02);
+    expect(times.next).toBeCloseTo(14.02);
   });
 });
