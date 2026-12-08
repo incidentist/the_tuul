@@ -130,9 +130,13 @@
         :magic-slashes="magicSlashes"
         @update:modelValue="onLyricInput"
         @search-toggle="(isOpen) => (isSearchOpen = isOpen)"
-        @cursor="(offset) => (cursor = offset)"
+        @cursor="(offset) => (cursorOffset = offset)"
       ></lyric-editor>
-      <lyrics-preview v-if="showsPreview" class="lyrics-preview-column" :cursor="cursor" />
+      <lyrics-preview
+        v-if="showsPreview"
+        class="lyrics-preview-column"
+        :cursor-offset="cursorOffset"
+      />
     </div>
   </b-tab-item>
 </template>
@@ -206,8 +210,7 @@ export default defineComponent({
       preservePitch: true,
       isSearchOpen: false,
       songKey: 0,
-      // The offset of the editor's cursor in the lyric text.
-      cursor: 0,
+      cursorOffset: 0,
       showsPreview: false,
       workspaceObserver: null,
       singleVoiceExample: "Hell/o_from_the_oth/er_side\nI_must_have_called_a_thou/sand_times",
@@ -246,7 +249,8 @@ export default defineComponent({
     },
   },
   mounted() {
-    // A hidden tab has no width, and keeps the preview it had so that it isn't set up again.
+    // A hidden tab has no width. The tab then keeps its preview,
+    // so that the preview isn't set up again.
     this.workspaceObserver = new ResizeObserver(([{ contentRect }]) => {
       if (contentRect.width > 0) {
         this.showsPreview = contentRect.width >= PREVIEW_MIN_WIDTH;
@@ -334,7 +338,7 @@ export default defineComponent({
   height: auto;
 }
 
-/* The column is as wide as its three 16:9 frames stacked to the workspace's height allow. */
+/* The column is as wide as three 16:9 frames stacked to fill the workspace's height. */
 .lyrics-preview-column {
   flex: 0 0 min(40cqw, (100cqh - var(--preview-chrome-height)) * 16 / 9 / 3);
 }

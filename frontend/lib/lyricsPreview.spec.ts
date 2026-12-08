@@ -290,7 +290,7 @@ describe("previewTimes", () => {
     expect(times.next).toBeCloseTo(12.02);
   });
 
-  it("shows the next page when the most of its lines are shown", () => {
+  it("shows the next page when the largest number of its lines are shown", () => {
     const times = previewTimes(
       renderWithPage([
         [10, 14],

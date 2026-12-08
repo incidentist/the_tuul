@@ -47,8 +47,8 @@ export function documentLines(text: string): DocumentLine[] {
       }
     }
     const content = match ? rawLine.slice(match[0].length) : rawLine;
-    // A line of markup alone, such as a spacer, holds no segment.
-    if (/[^\s/_|]/.test(content)) {
+    const holdsLyrics = /[^\s/_|]/.test(content);
+    if (holdsLyrics) {
       const indexByVoice: Record<VoiceId, number> = {};
       for (const voice of members) {
         indexByVoice[voice] = counts[voice] ?? 0;
@@ -68,18 +68,13 @@ export function documentLines(text: string): DocumentLine[] {
 }
 
 /**
- * Get the lyric line at `offset`. On a blank line, or on a spacer that belongs to no line below,
- * it is the line above. Above every line it is the first line.
+ * Get the lyric line at `offset`.
+ * An offset on a line of the text that belongs to no lyric line, such as a blank line or a spacer
+ * at the bottom of a page, gives the lyric line above.
+ * An offset above every lyric line gives the first lyric line.
  */
 export function lineAt(lines: DocumentLine[], offset: number): DocumentLine | null {
-  let found: DocumentLine | null = lines[0] ?? null;
-  for (const line of lines) {
-    if (line.from > offset) {
-      break;
-    }
-    found = line;
-  }
-  return found;
+  return lines.findLast((line) => line.from <= offset) ?? lines[0] ?? null;
 }
 
 /**
@@ -98,8 +93,9 @@ export function lineHeads(segments: TimedSegment[]): number[] {
 // The segments sung at one place of the text, one per voice that sings the line.
 interface Place {
   segments: TimedSegment[];
-  // The stand-in length of the segments and of the pause after them, in seconds.
+  // The stand-in length of the segments, in seconds.
   length: number;
+  // The stand-in pause after the segments, in seconds.
   pause: number;
 }
 
@@ -109,16 +105,19 @@ function naturalLength(text: string): number {
 
 /**
  * List the places of the lyrics in the order of the text.
- * `resolved` holds every voice's segments, which the places point into.
+ * The places point into the segments of `segmentsByVoice`.
  */
-function documentPlaces(resolved: Record<VoiceId, TimedSegment[]>, lines: DocumentLine[]): Place[] {
+function documentPlaces(
+  segmentsByVoice: Record<VoiceId, TimedSegment[]>,
+  lines: DocumentLine[],
+): Place[] {
   const heads = Object.fromEntries(
-    Object.entries(resolved).map(([voice, segments]) => [voice, lineHeads(segments)]),
+    Object.entries(segmentsByVoice).map(([voice, segments]) => [voice, lineHeads(segments)]),
   );
   const places: Place[] = [];
   for (const line of lines) {
     const ranges = line.voices.flatMap((voice) => {
-      const segments = resolved[voice];
+      const segments = segmentsByVoice[voice];
       const head = heads[voice]?.[line.indexByVoice[voice]];
       if (!segments || head === undefined) {
         return [];
@@ -152,30 +151,23 @@ function placeStart(place: Place): number | undefined {
 
 /**
  * Get when the place's segments have ended and the pause after them has passed.
+ * Every segment of `place` must have a start.
  */
 function placeDone(place: Place): number {
-  const start = placeStart(place) ?? 0;
-  const ends = place.segments.map((segment) =>
-    segment.start === undefined
-      ? start + place.length
-      : (segment.end ?? segment.start + place.length),
-  );
+  const ends = place.segments.map((segment) => segment.end ?? segment.start! + place.length);
   return Math.max(...ends) + place.pause;
 }
 
 /**
- * Time the places from `from` at the pace of their natural lengths, scaled by `scale`.
- * Each segment of a place that has a start keeps it.
+ * Time the untimed places from `from`, at the pace of their natural lengths scaled by `scale`.
  */
 function layOutPlaces(places: Place[], from: number, scale: number): void {
   let time = from;
   for (const place of places) {
     const length = place.length * scale;
     for (const segment of place.segments) {
-      if (segment.start === undefined) {
-        segment.start = time;
-        segment.end = time + length;
-      }
+      segment.start = time;
+      segment.end = time + length;
     }
     time += length + place.pause * scale;
   }
@@ -183,6 +175,15 @@ function layOutPlaces(places: Place[], from: number, scale: number): void {
 
 function totalLength(places: Place[]): number {
   return places.reduce((sum, place) => sum + place.length + place.pause, 0);
+}
+
+/**
+ * Time the untimed places from `from` at the pace of their natural lengths,
+ * or faster when that pace would run past `to`.
+ */
+function fitPlaces(places: Place[], from: number, to: number): void {
+  const length = totalLength(places);
+  layOutPlaces(places, from, length > to - from ? (to - from) / length : 1);
 }
 
 // Every voice's segments, each untimed segment of the lyrics with a stand-in start and end.
@@ -216,31 +217,24 @@ export function withStandInTimings(
   if (timedPlaces.length === 0) {
     layOutPlaces(places, FIRST_START, 1);
   } else {
-    // A voice without its own timing for a timed place sings it with the voice that timed it.
+    // At a timed place, a voice without a timing of its own
+    // takes the start and end of the timed segment.
     for (const i of timedPlaces) {
-      const start = placeStart(places[i])!;
       const timed = places[i].segments.find((segment) => segment.start !== undefined)!;
       for (const segment of places[i].segments) {
         if (segment.start === undefined) {
-          segment.start = start;
+          segment.start = timed.start;
           segment.end = timed.end;
         }
       }
     }
-    const head = places.slice(0, timedPlaces[0]);
     const firstStart = placeStart(places[timedPlaces[0]])!;
-    const headLength = totalLength(head);
-    const headScale = headLength > firstStart ? firstStart / headLength : 1;
-    layOutPlaces(head, firstStart - headLength * headScale, headScale);
-    for (let a = 0; a < timedPlaces.length - 1; a++) {
-      const run = places.slice(timedPlaces[a] + 1, timedPlaces[a + 1]);
-      if (run.length === 0) {
-        continue;
-      }
-      const to = placeStart(places[timedPlaces[a + 1]])!;
-      const from = Math.min(placeDone(places[timedPlaces[a]]), to);
-      const length = totalLength(run);
-      layOutPlaces(run, from, length > to - from ? (to - from) / length : 1);
+    const head = places.slice(0, timedPlaces[0]);
+    fitPlaces(head, Math.max(0, firstStart - totalLength(head)), firstStart);
+    for (let k = 1; k < timedPlaces.length; k++) {
+      const [before, after] = [timedPlaces[k - 1], timedPlaces[k]];
+      const to = placeStart(places[after])!;
+      fitPlaces(places.slice(before + 1, after), Math.min(placeDone(places[before]), to), to);
     }
     const last = timedPlaces[timedPlaces.length - 1];
     layOutPlaces(places.slice(last + 1), placeDone(places[last]), 1);
@@ -273,18 +267,14 @@ export function previewDuration({ standInsEnd }: StandInTimings, songDuration: n
  * lines can come from another voice, which sings in an order of its own.
  */
 function keepStandInsInOrder(segments: TimedSegment[], standIns: Set<TimedSegment>): void {
-  const move = (segment: TimedSegment, start: number) => {
-    const length = (segment.end ?? segment.start!) - segment.start!;
-    segment.start = start;
-    segment.end = start + length;
-  };
   let floor = -Infinity;
   for (const segment of segments) {
     if (segment.start === undefined) {
       continue;
     }
     if (standIns.has(segment) && segment.start < floor) {
-      move(segment, floor);
+      segment.end = floor + (segment.end ?? segment.start) - segment.start;
+      segment.start = floor;
     }
     floor = segment.end ?? segment.start;
   }
@@ -294,7 +284,7 @@ function keepStandInsInOrder(segments: TimedSegment[], standIns: Set<TimedSegmen
       continue;
     }
     if (standIns.has(segment) && segment.start > ceiling) {
-      move(segment, ceiling);
+      segment.start = ceiling;
       segment.end = ceiling;
     }
     ceiling = segment.start;
@@ -304,7 +294,7 @@ function keepStandInsInOrder(segments: TimedSegment[], standIns: Set<TimedSegmen
 /**
  * Get the time the line has fully appeared at, past the centisecond its ASS start is rounded to.
  */
-function appearance(line: LyricsLine, screen: LyricsScreen): number {
+function appearedAt(line: LyricsLine, screen: LyricsScreen): number {
   return (
     (line.customDisplayStartTime ?? screen.startTimestamp ?? 0) + line.fadeInDuration + FRAME_MARGIN
   );
@@ -315,7 +305,7 @@ function appearance(line: LyricsLine, screen: LyricsScreen): number {
  */
 function isShownAt(line: LyricsLine, screen: LyricsScreen, time: number): boolean {
   const end = (line.customDisplayEndTime ?? screen.endTimestamp) - line.fadeOutDuration;
-  return appearance(line, screen) <= time && time < end;
+  return appearedAt(line, screen) <= time && time < end;
 }
 
 /**
@@ -323,7 +313,7 @@ function isShownAt(line: LyricsLine, screen: LyricsScreen, time: number): boolea
  * a line of the page leaves before another line of the page appears.
  */
 function pageTime(screen: LyricsScreen): number {
-  const times = sortBy(screen.lines.map((line) => appearance(line, screen)));
+  const times = sortBy(screen.lines.map((line) => appearedAt(line, screen)));
   // maxBy keeps the first of the times that tie.
   return maxBy(
     times,
@@ -351,7 +341,7 @@ export function previewTimes(render: VoiceTrackRender, headIndex: number): Previ
     if (line) {
       return {
         previous: p > 0 ? pageTime(pages[p - 1]) : null,
-        current: appearance(line, page),
+        current: appearedAt(line, page),
         next: p < pages.length - 1 ? pageTime(pages[p + 1]) : null,
       };
     }

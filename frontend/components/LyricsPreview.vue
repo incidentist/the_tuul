@@ -62,7 +62,7 @@ const LAYOUT_DELAY_MS = 250;
 type FrameKey = keyof PreviewTimes;
 type Display = InstanceType<typeof SubtitleDisplay>;
 
-// The song as the preview lays it out, from the lyrics of one moment.
+// The song as the preview last laid it out.
 interface Layout {
   lines: DocumentLine[];
   voices: VoiceId[];
@@ -76,8 +76,7 @@ interface Layout {
 export default defineComponent({
   components: { SubtitleDisplay },
   props: {
-    // The offset of the cursor in the lyric text.
-    cursor: { type: Number, default: 0 },
+    cursorOffset: { type: Number, default: 0 },
   },
   setup() {
     return {
@@ -94,7 +93,7 @@ export default defineComponent({
       view: markRaw({
         displays: {} as Partial<Record<FrameKey, Display>>,
         isShown: false,
-        // Whether the lyrics, the timings or the settings changed since the last layout.
+        // True when `layoutSource` has changed since the last layout.
         isStale: true,
         observer: null as ResizeObserver | null,
       }),
@@ -150,7 +149,7 @@ export default defineComponent({
     },
     times(): PreviewTimes | null {
       const layout = this.layout;
-      const line = layout && lineAt(layout.lines, this.cursor);
+      const line = layout && lineAt(layout.lines, this.cursorOffset);
       if (!layout || !line) {
         return null;
       }
