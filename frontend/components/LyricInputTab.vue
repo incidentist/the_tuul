@@ -123,13 +123,17 @@
       :playback-rate="playbackRate"
       :preserve-pitch="preservePitch"
     />
-    <lyric-editor
-      ref="lyricEditor"
-      :modelValue="lyricText"
-      :magic-slashes="magicSlashes"
-      @update:modelValue="onLyricInput"
-      @search-toggle="(isOpen) => (isSearchOpen = isOpen)"
-    ></lyric-editor>
+    <div ref="workspace" class="lyrics-workspace">
+      <lyric-editor
+        ref="lyricEditor"
+        :modelValue="lyricText"
+        :magic-slashes="magicSlashes"
+        @update:modelValue="onLyricInput"
+        @search-toggle="(isOpen) => (isSearchOpen = isOpen)"
+        @cursor="(offset) => (cursor = offset)"
+      ></lyric-editor>
+      <lyrics-preview v-if="showsPreview" class="lyrics-preview-column" :cursor="cursor" />
+    </div>
   </b-tab-item>
 </template>
 
@@ -138,6 +142,7 @@ import { defineComponent } from "vue";
 import { storeToRefs } from "pinia";
 import { useLyricsStore } from "@/stores/lyrics";
 import LyricEditor from "@/components/LyricEditor.vue";
+import LyricsPreview from "@/components/LyricsPreview.vue";
 import HelpSection from "@/components/HelpSection.vue";
 import SongPlayer from "@/components/SongPlayer.vue";
 import TrackSelect from "@/components/TrackSelect.vue";
@@ -148,6 +153,9 @@ import { useLyricsLookupStore } from "@/stores/lyricsLookup";
 import { formatDuration } from "@/lib/lyricsLookup";
 import { appName } from "@/constants";
 import { DRAWER_QUERY, useMediaQuery } from "@/lib/device";
+
+// The preview column only shows when the editor keeps room for long lines beside it.
+const PREVIEW_MIN_WIDTH = 900;
 
 /**
  * Describes a match as "Artist – Title (Album, 3:52)".
@@ -163,6 +171,7 @@ export default defineComponent({
   components: {
     HelpSection,
     LyricEditor,
+    LyricsPreview,
     SongPlayer,
     TrackSelect,
     ViewportTooltip,
@@ -197,6 +206,10 @@ export default defineComponent({
       preservePitch: true,
       isSearchOpen: false,
       songKey: 0,
+      // The offset of the editor's cursor in the lyric text.
+      cursor: 0,
+      showsPreview: false,
+      workspaceObserver: null,
       singleVoiceExample: "Hell/o_from_the_oth/er_side\nI_must_have_called_a_thou/sand_times",
       multiVoiceExample:
         "[Bob]Hell/o_from_the_oth/er_side\n[Alice]I_must_have_called_a_thou/sand_times\n[Alice+Bob]To_tell_you_I'm so/rry_for_e/very/thing_that_I've_done",
@@ -231,6 +244,18 @@ export default defineComponent({
     songFile() {
       this.songKey++;
     },
+  },
+  mounted() {
+    // A hidden tab has no width, and keeps the preview it had so that it isn't set up again.
+    this.workspaceObserver = new ResizeObserver(([{ contentRect }]) => {
+      if (contentRect.width > 0) {
+        this.showsPreview = contentRect.width >= PREVIEW_MIN_WIDTH;
+      }
+    });
+    this.workspaceObserver.observe(this.$refs.workspace);
+  },
+  beforeUnmount() {
+    this.workspaceObserver?.disconnect();
   },
   methods: {
     onLyricInput(newValue) {
@@ -292,6 +317,26 @@ export default defineComponent({
   flex-direction: column;
   align-items: stretch;
   gap: 0.25rem;
+}
+
+.lyrics-workspace {
+  container-type: size;
+  display: flex;
+  flex: 1 1 auto;
+  gap: 1.5rem;
+  min-height: 12em;
+}
+
+/* Bulma gives every control a fixed height, which would keep the editor from stretching. */
+.lyrics-workspace > .lyric-editor {
+  flex-basis: 0;
+  min-width: 0;
+  height: auto;
+}
+
+/* The column is as wide as its three 16:9 frames stacked to the workspace's height allow. */
+.lyrics-preview-column {
+  flex: 0 0 min(40cqw, (100cqh - var(--preview-chrome-height)) * 16 / 9 / 3);
 }
 
 .lyrics-lookup-status {

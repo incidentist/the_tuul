@@ -56,7 +56,7 @@ const EDIT_LABELS: Record<string, string> = {
 };
 
 export default defineComponent({
-  emits: ["update:modelValue", "search-toggle"],
+  emits: ["update:modelValue", "search-toggle", "cursor"],
   props: {
     modelValue: { type: String, default: "" },
     magicSlashes: {
@@ -179,6 +179,9 @@ export default defineComponent({
       return false;
     },
     onUpdate(update: ViewUpdate) {
+      if (update.selectionSet || update.docChanged) {
+        this.$emit("cursor", update.state.selection.main.head);
+      }
       const isSearchOpen = searchPanelOpen(update.state);
       if (isSearchOpen !== searchPanelOpen(update.startState)) {
         this.$emit("search-toggle", isSearchOpen);
