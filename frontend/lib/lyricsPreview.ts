@@ -28,16 +28,19 @@ const FRAME_MARGIN = 0.02;
 /**
  * List the lines of `text` that hold lyrics, with the voices that sing each line.
  * Tags are read as `parseAnnotatedLyrics` reads them.
- * A spacer or a tag line belongs to the line below it when no blank line comes between the two,
+ * A spacer belongs to the line below it when no blank line comes between the two,
  * as `parseLyrics` counts spacers.
+ * A tag line belongs to the line below it, and so do the lines of `text` between the two.
  */
 export function documentLines(text: string): DocumentLine[] {
   const lines: DocumentLine[] = [];
   const counts: Record<VoiceId, number> = {};
   let members: VoiceId[] = [DEFAULT_VOICE_ID];
   let from = 0;
-  // The start of the spacers and tag lines since the last blank line, which belong to the next line.
+  // The start of the spacers and tag lines that belong to the next line.
   let pendingFrom: number | null = null;
+  // The start of the first tag line since the last lyric line.
+  let tagFrom: number | null = null;
   for (const rawLine of text.split("\n")) {
     const match = rawLine.match(TAG_PATTERN);
     if (match) {
@@ -56,11 +59,17 @@ export function documentLines(text: string): DocumentLine[] {
       }
       lines.push({ from: pendingFrom ?? from, voices: members, indexByVoice });
       pendingFrom = null;
+      tagFrom = null;
     } else if (!match && !content.includes("/")) {
-      // A blank line breaks the page, and a line of markup without a slash does too.
-      pendingFrom = null;
+      // A blank line, or a line of markup without a slash, breaks the page.
+      // A spacer above the break belongs to the line above,
+      // unless a tag line comes before the spacer.
+      pendingFrom = tagFrom;
     } else {
       pendingFrom ??= from;
+      if (match) {
+        tagFrom ??= from;
+      }
     }
     from += rawLine.length + 1;
   }

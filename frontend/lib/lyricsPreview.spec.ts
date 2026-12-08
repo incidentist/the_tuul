@@ -98,6 +98,14 @@ describe("lineAt", () => {
     const tagged = documentLines(text);
     expect(lineAt(tagged, text.indexOf("[b]"))).toBe(tagged[1]);
   });
+
+  it("takes the line below a tag line above a blank line, and the line above a spacer before the tag line", () => {
+    const text = "[a]lo\n/\n[b]\n\nti";
+    const tagged = documentLines(text);
+    expect(lineAt(tagged, text.indexOf("[b]"))).toBe(tagged[1]);
+    expect(lineAt(tagged, text.indexOf("\n\n") + 1)).toBe(tagged[1]);
+    expect(lineAt(tagged, text.indexOf("/"))).toBe(tagged[0]);
+  });
 });
 
 describe("lineHeads", () => {
