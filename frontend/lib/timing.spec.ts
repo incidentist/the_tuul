@@ -18,13 +18,19 @@ import {
   joinLyrics,
   layOutVoices,
   displayText,
+  Highlight,
+  HighlightMode,
+  karaokeText,
+  KaraokeSyllable,
 } from "./timing";
 import {
   LYRIC_MARKERS,
   DEFAULT_COUNT_IN_THRESHOLD,
   DEFAULT_COUNT_IN_DURATION,
+  GLYPH_BLOCK_RATIO,
   SUBTITLE_CANVAS,
 } from "@/constants";
+import type { TimedSegment } from "./timedSegments";
 import { LyricSegment } from "./timing";
 import { songOffset } from "./screenSlots";
 import { parseAss } from "./ass";
@@ -334,8 +340,89 @@ test("LyricSegment", () => {
 test("karaoke tags don't lose a centisecond to float error", () => {
   // In floats, 27.99 - 25.87 is 2.1199999, and 35.73 - 25.33 is 10.3999999.
   expect(new LyricSegment("▅", 25.87, 27.99).toAss()).toBe("{\\kf212}▅");
-  const line = new LyricsLine([new LyricSegment("With", 35.73, 35.97)]);
-  expect(line.decorateAssLine(line.segments, 25.33)).toBe("{\\k1040}{\\kf24}With");
+  const syllable = { text: "With", start: 35.73, end: 35.97, countIn: false };
+  expect(karaokeText([syllable], 25.33)).toBe("{\\k1040}{\\kf24}With");
+});
+
+describe("highlight modes", () => {
+  // A count-in mark, then "Hel/lo_moon" with a pause inside "Hello", shown from 8 s.
+  const syllables: KaraokeSyllable[] = [
+    { text: "{\\alpha&H00&}•", start: 9, end: 10, countIn: true },
+    { text: "Hel", start: 10, end: 10.3, countIn: false },
+    { text: "lo ", start: 10.5, end: 11, countIn: false },
+    { text: "moon", start: 11, end: 12, countIn: false },
+  ];
+  const highlight = (mode: HighlightMode): Highlight => ({
+    mode,
+    sung: "&H0000FF&",
+    unsung: "&HFFFFFF&",
+    widths: (fragments) => fragments.map((fragment) => fragment.trim().length * 10),
+  });
+  const decorate = (mode?: HighlightMode) => karaokeText(syllables, 8, "", mode && highlight(mode));
+
+  test("sweeps each syllable by default", () => {
+    expect(decorate("sweep")).toBe(decorate());
+    expect(decorate("sweep")).toBe(
+      "{\\k100}{\\kf100}{\\alpha&H00&}•{\\kf30}Hel{\\kf20}{\\kf50}lo {\\kf100}moon",
+    );
+  });
+
+  test("switches each syllable at its start", () => {
+    expect(decorate("instant")).toBe(
+      "{\\k100}{\\k100}{\\alpha&H00&}•{\\k30}Hel{\\k20}{\\k50}lo {\\k100}moon",
+    );
+  });
+
+  test("sweeps a word at one speed, across the pause inside it", () => {
+    // Hello lasts a second, and Hel is wider than lo.
+    expect(decorate("word-sweep")).toBe(
+      "{\\k100}{\\kf100}{\\alpha&H00&}•{\\kf60}Hel{\\kf40}lo {\\kf100}moon",
+    );
+  });
+
+  test("lights a word at its start, keeping each syllable's own tag", () => {
+    const lights = (ms: number) =>
+      `\\1c&HFFFFFF&\\2c&HFFFFFF&\\t(${ms},${ms + 1},\\1c&H0000FF&\\2c&H0000FF&)`;
+    expect(decorate("word-instant")).toBe(
+      `{\\k100}{\\k100}{\\alpha&H00&}•{\\k30${lights(2000)}}Hel{\\k20}{\\k50}lo {\\k100${lights(3000)}}moon`,
+    );
+  });
+
+  test("keeps the tags that time the syllables, but never changes their color", () => {
+    expect(decorate("none")).toBe(
+      "{\\k100}{\\k100}{\\alpha&H00&}•{\\k30\\1c&HFFFFFF&}Hel{\\k20}{\\k50}lo {\\k100}moon",
+    );
+  });
+
+  describe("with separate colors for each syllable", () => {
+    const own = syllables.map((syllable, i) => ({
+      ...syllable,
+      colors: { sung: `s${i}`, unsung: `u${i}`, outline: `o${i}`, shadow: `h${i}` },
+    }));
+    const tags = (i: number) => `\\1cs${i}\\2cu${i}\\3co${i}\\4ch${i}`;
+    const decorated = (mode: HighlightMode) => karaokeText(own, 8, "", highlight(mode));
+
+    test("sweeps each syllable in its colors", () => {
+      expect(decorated("sweep")).toBe(
+        `{\\k100}{\\kf100${tags(0)}}{\\alpha&H00&}•{\\kf30${tags(1)}}Hel{\\kf20}{\\kf50${tags(2)}}lo {\\kf100${tags(3)}}moon`,
+      );
+    });
+
+    test("lights every syllable of a word at the word's start", () => {
+      const lights = (i: number, ms: number) =>
+        `${tags(i)}\\1cu${i}\\2cu${i}\\t(${ms},${ms + 1},\\1cs${i}\\2cs${i})`;
+      expect(decorated("word-instant")).toBe(
+        `{\\k100}{\\k100${tags(0)}}{\\alpha&H00&}•{\\k30${lights(1, 2000)}}Hel{\\k20}{\\k50${lights(2, 2000)}}lo {\\k100${lights(3, 3000)}}moon`,
+      );
+    });
+
+    test("keeps every syllable unsung, except the count-in", () => {
+      const unsung = (i: number) => `${tags(i)}\\1cu${i}`;
+      expect(decorated("none")).toBe(
+        `{\\k100}{\\k100${tags(0)}}{\\alpha&H00&}•{\\k30${unsung(1)}}Hel{\\k20}{\\k50${unsung(2)}}lo {\\k100${unsung(3)}}moon`,
+      );
+    });
+  });
 });
 
 // test('LyricScreen does ass', () => {
@@ -565,6 +652,182 @@ describe("the title style", () => {
   it("is left out when it would draw the title like the lyrics", () => {
     expect(render({ fontName: "Arial Narrow", fontSize: 20, bold: true })).toBe(render({}));
     expect(render({})).not.toContain("Title,");
+  });
+});
+
+describe("the artist style", () => {
+  const render = (overrides: Partial<KaraokeOptions>) =>
+    createAssFile(
+      fromEvents(testLyrics, shortIntroTestEvents),
+      60,
+      "Pale Moon",
+      "The Placeholders",
+      { ...DEFAULT_OPTIONS, instrumentalThreshold: 0, ...overrides },
+    );
+  const styles = (file: string) => file.match(/(?<=^Style: )[^,]*,[^,]*,[^,]*,[^,]*/gm);
+  // The style and height of each line of the title screen.
+  const titleLines = (file: string) =>
+    (file.match(/^Dialogue: .*$/gm) ?? []).slice(0, 2).map((line) => {
+      const fields = line.split(",");
+      return [fields[3], Number(fields[7])];
+    });
+
+  it("inherits what it leaves out from the title's style", () => {
+    const file = render({
+      titleStyle: { fontName: "Georgia", fontSize: 30, shadowX: 1 },
+      artistStyle: { primary: BuefyColor.parse("#112233") },
+    });
+
+    expect(styles(file)).toEqual([
+      "Default,Arial Narrow,20,&H00FF00FF",
+      "Title,Georgia,30,&H00FF00FF",
+      "Artist,Georgia,30,&H00332211",
+    ]);
+    expect(file).toMatch(/,Artist,.*\{\\xshad1\\yshad0\}.*The Placeholders$/m);
+  });
+
+  it("can be set while the title is drawn like the lyrics", () => {
+    const file = render({ artistStyle: { italic: true } });
+
+    expect(titleLines(file).map(([style]) => style)).toEqual(["Default", "Artist"]);
+    expect(file).not.toContain("Style: Title,");
+  });
+
+  it("is left out when it would draw the artist like the title", () => {
+    const titleStyle = { fontSize: 30 };
+
+    expect(render({ titleStyle, artistStyle: { fontSize: 30 } })).toBe(render({ titleStyle }));
+    expect(render({ titleStyle })).not.toContain("Artist,");
+  });
+
+  it("keeps the two lines centered together in different sizes", () => {
+    // The title takes a row of 40 * 1.5, and the artist's glyphs 20 * 1.12.
+    const large = render({ titleStyle: { fontSize: 40 }, artistStyle: { fontSize: 20 } });
+    expect(titleLines(large)).toEqual([
+      ["Title", 103],
+      ["Artist", 163],
+    ]);
+
+    // The title takes a row of 20 * 1.5, and the artist's glyphs 40 * 1.12.
+    const small = render({ titleStyle: { fontSize: 20 }, artistStyle: { fontSize: 40 } });
+    expect(titleLines(small)).toEqual([
+      ["Default", 107],
+      ["Artist", 137],
+    ]);
+  });
+
+  it("starts the artist below every row of a long title", () => {
+    const file = createAssFile(
+      fromEvents(testLyrics, shortIntroTestEvents),
+      60,
+      "A title too long for a single row of the title screen",
+      "The Placeholders",
+      {
+        ...DEFAULT_OPTIONS,
+        instrumentalThreshold: 0,
+        titleStyle: { fontSize: 40 },
+        artistStyle: { fontSize: 20 },
+      },
+    );
+    const tops = (style: string) =>
+      [...file.matchAll(new RegExp(`^Dialogue: [^,]*,[^,]*,[^,]*,${style},.*$`, "gm"))].map(
+        ([line]) => Number(line.split(",")[7]),
+      );
+    const titleTops = tops("Title");
+
+    expect(titleTops.length).toBeGreaterThan(1);
+    expect(tops("Artist")).toEqual([titleTops[titleTops.length - 1] + 60]);
+  });
+});
+
+describe("the title separator", () => {
+  const render = (
+    overrides: Partial<KaraokeOptions>,
+    title = "Pale Moon",
+    artist = "The Placeholders",
+  ) =>
+    createAssFile(fromEvents(testLyrics, shortIntroTestEvents), 60, title, artist, {
+      ...DEFAULT_OPTIONS,
+      instrumentalThreshold: 0,
+      ...overrides,
+    });
+  const events = (file: string) =>
+    (file.match(/^Dialogue: .*$/gm) ?? []).map((line) => {
+      const fields = line.replace("Dialogue: ", "").split(",");
+      const [, start, end, style] = fields;
+      const top = Number(fields[7]);
+      return { start, end, style, top, text: fields.slice(9).join(",") };
+    });
+
+  it("is left out by default", () => {
+    expect(render({})).toBe(render({ titleSeparatorThickness: 0 }));
+    expect(render({})).not.toContain("\\p1}m 0 0 l 384");
+  });
+
+  it("is drawn between the title and the artist, in the title's style and for as long", () => {
+    const [title, separator, artist] = events(
+      render({
+        titleSeparatorThickness: 2.5,
+        titleStyle: { fontSize: 40, shadowX: 1 },
+        artistStyle: { fontSize: 20 },
+      }),
+    );
+
+    expect(title.text).toContain("Pale Moon");
+    expect(artist.text).toContain("The Placeholders");
+    expect(separator.text).toContain("{\\p1}m 0 0 l 384 0 384 2.5 0 2.5{\\p0}");
+    expect(separator.text).toContain("{\\xshad1\\yshad0}");
+    expect(separator.text).not.toContain("\\k");
+    expect({ ...separator, top: title.top, text: title.text }).toEqual(title);
+  });
+
+  it("moves the title and the artist apart, and stays centered with them", () => {
+    const fonts = { titleStyle: { fontSize: 40 }, artistStyle: { fontSize: 20 } };
+    const [plainTitle, plainArtist] = events(render(fonts));
+    const [title, separator, artist] = events(render({ ...fonts, titleSeparatorThickness: 2 }));
+
+    // The room is a twentieth of the title's font size, and the thickness.
+    expect([title.top, artist.top]).toEqual([plainTitle.top - 2, plainArtist.top + 2]);
+    // The title's baseline is at 133.4, and the artist's capitals are at 168.6.
+    expect([title.top, separator.top, artist.top]).toEqual([101, 150, 165]);
+  });
+
+  it("keeps the same space around a thicker line", () => {
+    const spaces = (titleSeparatorThickness: number) => {
+      const [title, separator, artist] = events(render({ titleSeparatorThickness }));
+      return [separator.top - title.top, artist.top - separator.top - titleSeparatorThickness];
+    };
+
+    expect(spaces(12)).toEqual(spaces(2));
+  });
+
+  it("is drawn below every row of a long title", () => {
+    const [first, second, separator, artist] = events(
+      render(
+        { titleSeparatorThickness: 2, titleStyle: { fontSize: 40 } },
+        "A title too long for a single row of the title screen",
+      ),
+    );
+
+    expect(second.text).toContain("title screen");
+    expect(first.top).toBeLessThan(second.top);
+    expect(separator.top).toBeGreaterThan(second.top + 40);
+    expect(separator.top).toBeLessThan(artist.top);
+  });
+
+  it.each([
+    ["", "The Placeholders"],
+    ["Pale Moon", " "],
+  ])("needs both names (%j and %j)", (title, artist) => {
+    const separated = render({ titleSeparatorThickness: 2 }, title, artist);
+
+    expect(separated).toBe(render({}, title, artist));
+  });
+
+  it("is left out with the title", () => {
+    const hidden = { showTitle: false };
+
+    expect(render({ ...hidden, titleSeparatorThickness: 2 })).toBe(render(hidden));
   });
 });
 
@@ -976,6 +1239,14 @@ describe("multi-voice vertical lanes", () => {
     expect(screen.getLineY(0, 20)).toBe(46);
   });
 
+  it("keeps a block taller than its lane inside the canvas", () => {
+    const screen = new LyricsScreen([new LyricsLine([new LyricSegment("a", 1, 2)])]);
+    screen.slotCount = 5;
+    screen.verticalZone = { top: 0, height: 100 };
+    // Centred on the lane's middle, the 142.4 tall block would start 21 above the canvas.
+    expect(screen.getLineY(0, 20)).toBe(0);
+  });
+
   it("keeps a screen's spacers inside a lane", () => {
     const line = new LyricsLine([new LyricSegment("a", 1, 2)]);
     line.slot = 1;
@@ -1015,11 +1286,52 @@ describe("multi-voice vertical lanes", () => {
       },
     ];
     const v0 = marginVsForStyle(createMultiVoiceAssFile(tracks, 10, "T", "A"), "V0");
-    // lineHeight 30, lane 0 spans 0..144 so its middle is 72: a 2-line block sits at 46 and 76,
-    // and the early single line joins it at 46.
-    expect(v0).toContain(46);
-    // 61 would be a lone line centred in the lane, overlapping the outgoing line at 76.
-    expect(v0).not.toContain(61);
+    // lineHeight 30. Lane 0 holds the 52.4 tall 2-line block and half the height left by the
+    // voices, so it spans 0..159 and its middle is 79.5: a 2-line block sits at 53 and 83,
+    // and the early single line joins it at 53.
+    expect(v0).toContain(53);
+    // 68 would be a lone line centred in the lane, overlapping the outgoing line at 83.
+    expect(v0).not.toContain(68);
+  });
+
+  it("keeps the page staggered after a page taller than half the frame inside the frame", () => {
+    const options: KaraokeOptions = {
+      ...DEFAULT_OPTIONS,
+      addTitleScreen: false,
+      countInMode: "none",
+      instrumentalThreshold: 0,
+      addStaggeredLines: true,
+      lineSpacing: 1,
+      font: { ...DEFAULT_OPTIONS.font, size: 37 },
+    };
+    // Four spacers make the second page five rows tall, more than half the frame.
+    // The third page shows its lines early in the slots held by the spacers.
+    const lead: TimedSegment[] = [
+      { text: "a one\n\n", start: 1, end: 1.9 },
+      { text: "b one\n\n", start: 2.5, end: 3.4, spacersBefore: 4 },
+      { text: "c one\n", start: 3.5, end: 4.4 },
+      { text: "c two", start: 4.5, end: 5.4 },
+    ];
+    const backing: TimedSegment[] = [
+      { text: "y\n\n", start: 2, end: 2.4 },
+      { text: "z", start: 4, end: 4.4 },
+    ];
+    const [a, b] = layOutVoices(
+      [
+        { voice: "lead", segments: lead, options },
+        { voice: "backing", segments: backing, options },
+      ],
+      10,
+      "",
+      "",
+    );
+    const bounds = (screen: LyricsScreen) =>
+      screen.lines.map((_, i) => screen.getLineBounds(i, 37, options.verticalAlignment, options));
+    const [, tall, staggered] = a.screens;
+
+    expect(staggered.staggered).toBe(true);
+    expect(Math.min(...bounds(staggered).map(({ top }) => top))).toBeGreaterThanOrEqual(0);
+    expect(bounds(tall)[0].bottom).toBeLessThanOrEqual(bounds(b.screens[0])[0].top);
   });
 
   it("puts simultaneous voices in separate vertical lanes (voice 0 above voice 1)", () => {
@@ -1109,7 +1421,34 @@ describe("multi-voice vertical lanes", () => {
       expect(zones(late)).toEqual([{ top: (2 * height) / 3, height: height / 3 }]);
     });
 
-    it("unstaggers screens laid out in lanes of different sizes", () => {
+    it("gives a voice the height its block needs, plus an equal share of the rest", () => {
+      const [lead, choir] = layOutVoices(
+        [
+          {
+            voice: "lead",
+            segments: [
+              { text: "a\n", start: 1, end: 1.5 },
+              { text: "b\n", start: 1.5, end: 2 },
+              { text: "c", start: 2, end: 2.5 },
+            ],
+            options: plain,
+          },
+          sungOnce("choir", 1),
+        ],
+        60,
+        "",
+        "",
+      );
+      const { size } = plain.font;
+      const leadNeed = 2 * size * plain.lineSpacing + size * GLYPH_BLOCK_RATIO;
+      const choirNeed = size * GLYPH_BLOCK_RATIO;
+      const leadLane = Math.round(leadNeed + (height - leadNeed - choirNeed) / 2);
+
+      expect(zones(lead)).toEqual([{ top: 0, height: leadLane }]);
+      expect(zones(choir)).toEqual([{ top: leadLane, height: height - leadLane }]);
+    });
+
+    it("keeps a staggered screen in the lane of the screen before it while both overlap other voices", () => {
       // Four screens of two lines, each following the last closely enough to be staggered.
       const segments = fromEvents(
         "a1\na2\n\nb1\nb2\n\nc1\nc2\n\nd1\nd2",
@@ -1132,11 +1471,9 @@ describe("multi-voice vertical lanes", () => {
         "",
       );
 
-      expect(zones(lead).slice(1, 3)).toEqual([
-        { top: 0, height: height / 2 },
-        { top: 0, height: height / 3 },
-      ]);
-      expect(lead.screens[2].staggered).toBe(false);
+      const [second, third] = zones(lead).slice(1, 3);
+      expect(third).toEqual(second);
+      expect(lead.screens[2].staggered).toBe(true);
     });
   });
 });

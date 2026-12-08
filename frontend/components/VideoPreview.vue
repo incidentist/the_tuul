@@ -5,8 +5,13 @@
         ref="subtitleDisplay"
         @click="togglePlayback"
         :subtitles="subtitles"
-        :audioDelay="audioDelay"
-        :videoOffset="videoOffset"
+        :layoutOverlay="layoutOverlay"
+        :compositorInput="compositorInput"
+        @compositor-failed="
+          (message: string, plugins: string[]) => $emit('compositorFailed', message, plugins)
+        "
+        @effect-error="(effect: string, message: string) => $emit('effectError', effect, message)"
+        :timeMap="timeMap"
         :fonts="fonts"
         :backgroundColor="backgroundColor"
         :background="background"
@@ -30,16 +35,23 @@
 
 <script lang="ts">
 /* A component that displays WebVTT subtitles over a black screen, with an audio file provided as a prop */
-// TODO: Incorporate audio delay
 
 import { defineComponent, markRaw, PropType } from "vue";
 import type { BackgroundFit } from "@/lib/timing";
 import bufferToWav from "audiobuffer-to-wav";
 import { restoredBacking } from "@/lib/gapMix";
 import type { Span } from "@/lib/gapRestore";
+import type { CompositorInput } from "@/lib/compositor/inputs";
 import { addHintTone, HintTone } from "@/lib/hintTone";
+import type { LayoutOverlay } from "@/lib/effects/layoutOverlay";
+import type { LoudnessReport, LoudnessSettings } from "@/lib/loudness";
+import { raisedTrack } from "@/lib/raisedTrack";
+import { NO_DELAY, TimeMap } from "@/lib/scene";
 import SubtitleDisplay from "./SubtitleDisplay.vue";
 import SmoothAudioPlayer from "./SmoothAudioPlayer.vue";
+
+// Raising a track takes over a second, so a number being edited waits for its last step.
+const LOUDNESS_UPDATE_DELAY_MS = 400;
 
 export default defineComponent({
   components: { SubtitleDisplay, SmoothAudioPlayer },
@@ -59,6 +71,11 @@ export default defineComponent({
       type: String,
       default: "full",
     },
+    // The time the first track starts at, in seconds.
+    initialPlayhead: {
+      type: Number,
+      default: 0,
+    },
     // Where the backing track gives way to the song, as the video plays it.
     gaps: {
       type: Array as PropType<Span[]>,
@@ -72,13 +89,21 @@ export default defineComponent({
       type: Number,
       default: 1,
     },
+    // How the video raises the loudness of the track, or null when it doesn't.
+    loudness: {
+      type: Object as PropType<LoudnessSettings | null>,
+      default: null,
+    },
+    // True to turn the raised track back down by its gain, so that only the limiting is heard.
+    // False to play it as the video does.
+    compensateGain: Boolean,
     subtitles: {
       type: String,
       required: true,
     },
-    audioDelay: {
-      type: Number,
-      default: 0.0,
+    timeMap: {
+      type: Object as PropType<TimeMap>,
+      default: () => NO_DELAY,
     },
     hintTone: {
       type: Object as PropType<HintTone | null>,
@@ -99,11 +124,27 @@ export default defineComponent({
       type: Blob,
       required: false,
     },
-    videoOffset: {
-      type: Number,
-      default: 0.0,
+    layoutOverlay: {
+      type: Object as PropType<LayoutOverlay | null>,
+      default: null,
+    },
+    compositorInput: {
+      type: Object as PropType<CompositorInput | null>,
+      default: null,
     },
   },
+  emits: [
+    "compositorFailed",
+    "effectError",
+    // What raising the loudness does to the track that plays, or null when it isn't raised.
+    "loudnessReport",
+    "timeupdate",
+    "playing",
+    "pause",
+    "seeking",
+    "seeked",
+    "waiting",
+  ],
   data() {
     return {
       audioDataUrl: "",
@@ -124,9 +165,10 @@ export default defineComponent({
         // and apply it when the preview becomes visible again.
         isDisplayed: true,
         pendingAudioUpdate: null as { audio: Blob; silence: number } | null,
-        // Each restored backing track is a new blob of a whole song, so only the one playing
+        // Each restored or raised track is a new blob of a whole song, so only the one playing
         // and the latest are kept.
-        restoredTracks: new Set<Blob>(),
+        builtTracks: new Set<Blob>(),
+        loudnessTimer: undefined as ReturnType<typeof setTimeout> | undefined,
         // An update that finishes after a later one started is dropped.
         audioRequest: 0,
         // A new hint tone plays the preview from the start once its track is ready, so it can be
@@ -151,6 +193,9 @@ export default defineComponent({
         ? ""
         : JSON.stringify([this.gaps, this.gapFade, this.gapLevelBalance]);
     },
+    loudnessKey(): string {
+      return JSON.stringify(this.loudness);
+    },
   },
   mounted() {
     this.view.visibilityObserver = new IntersectionObserver((entries) => {
@@ -162,21 +207,31 @@ export default defineComponent({
       }
     });
     this.view.visibilityObserver.observe(this.$el);
-    this.updateAudio(this.activeAudio, this.audioDelay);
+    this.updateAudio(this.activeAudio, this.timeMap.songDelay);
   },
   watch: {
     activeAudio(newAudio: Blob) {
-      this.scheduleAudioUpdate(newAudio, this.audioDelay);
+      this.scheduleAudioUpdate(newAudio, this.timeMap.songDelay);
     },
-    audioDelay(newDelay: number) {
+    "timeMap.songDelay"(newDelay: number) {
       this.scheduleAudioUpdate(this.activeAudio, newDelay);
     },
     restoredGapsKey() {
-      this.scheduleAudioUpdate(this.activeAudio, this.audioDelay);
+      this.scheduleAudioUpdate(this.activeAudio, this.timeMap.songDelay);
+    },
+    loudnessKey() {
+      clearTimeout(this.view.loudnessTimer);
+      this.view.loudnessTimer = setTimeout(
+        () => this.scheduleAudioUpdate(this.activeAudio, this.timeMap.songDelay),
+        LOUDNESS_UPDATE_DELAY_MS,
+      );
+    },
+    compensateGain() {
+      this.scheduleAudioUpdate(this.activeAudio, this.timeMap.songDelay);
     },
     hintToneKey() {
       this.view.restartPending = this.hintTone !== null;
-      this.scheduleAudioUpdate(this.activeAudio, this.audioDelay);
+      this.scheduleAudioUpdate(this.activeAudio, this.timeMap.songDelay);
     },
   },
   methods: {
@@ -209,6 +264,22 @@ export default defineComponent({
       }
       this.updateAudio(audioData, silence);
     },
+    setPlayhead(playhead: number) {
+      const player = this.playerRef();
+      if (player && playhead != player.currentTime) {
+        player.currentTime = playhead;
+      }
+      this.subtitleDisplayRef()?.setPlayhead(playhead);
+    },
+    /**
+     * Pause the preview on the frame at `time`.
+     */
+    pauseAt(time: number) {
+      this.view.restartPending = false;
+      const audio = this.playerRef()?.audioPlayer as HTMLAudioElement | undefined;
+      audio?.pause();
+      this.setPlayhead(time);
+    },
     async updateAudio(source: Blob, silence: number) {
       const request = ++this.view.audioRequest;
       let audioData = source;
@@ -228,8 +299,25 @@ export default defineComponent({
       if (request !== this.view.audioRequest) {
         return;
       }
+      let report: LoudnessReport | null = null;
+      if (this.loudness) {
+        try {
+          const raised = await raisedTrack(audioData, this.loudness, this.compensateGain);
+          audioData = raised.audio;
+          report = raised.report;
+        } catch (error) {
+          console.error(
+            "Could not raise the loudness, so the preview plays the track as it is",
+            error,
+          );
+        }
+      }
+      if (request !== this.view.audioRequest) {
+        return;
+      }
+      this.$emit("loudnessReport", report);
       if (audioData !== source) {
-        this.view.restoredTracks.add(audioData);
+        this.view.builtTracks.add(audioData);
       }
       let urlsByPreparation = this.view.preparedTrackUrls.get(audioData);
       if (!urlsByPreparation) {
@@ -256,11 +344,14 @@ export default defineComponent({
         }
         return;
       }
-      this.dropRestoredTracks(audioData);
+      this.dropBuiltTracks(audioData);
 
       // Capture the playhead/play state right before swapping the source,
       // since reloading the <audio> element resets playback to 0 and pauses.
-      const resumeTime = audio && !restart ? audio.currentTime : 0;
+      let resumeTime = 0;
+      if (audio && !restart) {
+        resumeTime = this.audioDataUrl ? audio.currentTime : this.initialPlayhead;
+      }
       const wasPlaying = audio ? restart || !audio.paused : false;
 
       this.audioDataUrl = url;
@@ -287,17 +378,17 @@ export default defineComponent({
       });
     },
     /**
-     * Revoke the restored backing tracks other than `kept` and the one playing.
+     * Revoke the restored and raised tracks other than `kept` and the one playing.
      */
-    dropRestoredTracks(kept: Blob) {
-      for (const track of this.view.restoredTracks) {
+    dropBuiltTracks(kept: Blob) {
+      for (const track of this.view.builtTracks) {
         const urls = this.view.preparedTrackUrls.get(track);
         if (track === kept || [...(urls?.values() ?? [])].includes(this.audioDataUrl)) {
           continue;
         }
         urls?.forEach((url) => URL.revokeObjectURL(url));
         this.view.preparedTrackUrls.delete(track);
-        this.view.restoredTracks.delete(track);
+        this.view.builtTracks.delete(track);
       }
     },
     /**
@@ -389,6 +480,7 @@ export default defineComponent({
     },
   },
   beforeUnmount() {
+    clearTimeout(this.view.loudnessTimer);
     this.view.visibilityObserver?.disconnect();
     for (const urlsByPreparation of this.view.preparedTrackUrls.values()) {
       for (const url of urlsByPreparation.values()) {

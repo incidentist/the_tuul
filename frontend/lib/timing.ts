@@ -32,6 +32,7 @@ import {
   makeRoomForTitleScreen,
   placeStaggeredScreens,
   quickStartDelay,
+  showLinesByTheirStart,
   titleScreenDelay,
   unstagger,
 } from "./adjustments";
@@ -43,6 +44,7 @@ import {
 } from "./screenSlots";
 import { withFallbackFonts } from "./fonts";
 import { wrapScreens } from "./lineRows";
+import { minimumLead } from "./lineLeads";
 import { FontLibrary } from "./textWidth";
 import {
   applyVoiceStyle,
@@ -51,8 +53,9 @@ import {
   shadowDrawn,
   VoiceStyleOverride,
 } from "./voiceStyle";
-import { isEqual, map, method, isNumber, range, sortBy, uniq } from "lodash-es";
+import { isEqual, map, method, isNumber, range, sortBy, sum } from "lodash-es";
 import { default as BuefyColor } from "buefy/src/utils/color";
+import type { RowStart, Scene, SceneLine, ScreenKind, SyllableKind } from "./scene";
 // This import must stay type-only,
 // because timedSegments imports parseLyrics from here at runtime.
 import type { TimedSegment } from "./timedSegments";
@@ -74,6 +77,12 @@ export type FrameRate = (typeof FRAME_RATES)[number];
 export const RENDER_QUALITIES = ["standard", "high"] as const;
 export type RenderQuality = (typeof RENDER_QUALITIES)[number];
 
+// How the sung syllables change color: swept across or switched at once, syllable by syllable
+// or word by word, or not at all.
+export const HIGHLIGHT_MODES = ["sweep", "instant", "word-sweep", "word-instant", "none"] as const;
+export type HighlightMode = (typeof HIGHLIGHT_MODES)[number];
+export const DEFAULT_HIGHLIGHT_MODE: HighlightMode = "sweep";
+
 // Fill covers the frame and crops what overflows. Fit shows the whole background, with bars in the
 // background color.
 export const BACKGROUND_FITS = ["fill", "fit"] as const;
@@ -94,8 +103,13 @@ export interface KaraokeOptions {
   titleScreenDuration?: number;
   // When this is off, the title screen stays blank, for a background that shows its own title.
   showTitle?: boolean;
+  // The thickness of the line between the title and the artist, in pixels on the subtitle canvas.
+  // Zero turns it off.
+  titleSeparatorThickness?: number;
   // The fields left out take the lyrics' own.
   titleStyle?: VoiceStyleOverride;
+  // The fields left out take the title's own.
+  artistStyle?: VoiceStyleOverride;
   countInMode: CountInMode;
   // Dynamic count-ins draw blocks when this is blank.
   countInText: string;
@@ -109,6 +123,8 @@ export interface KaraokeOptions {
   // The shortest gap between screens, in seconds, that gets an instrumental screen. Zero turns them off.
   instrumentalThreshold: number;
   addStaggeredLines: boolean;
+  // Sweep when left out.
+  highlightMode?: HighlightMode;
   // When this is off, every line follows the automatic rules, but the stored periods are kept.
   useStoredDisplayPeriods: boolean;
   useBackground: boolean;
@@ -153,7 +169,9 @@ export const DEFAULT_KARAOKE_OPTIONS: KaraokeOptions = {
   addTitleScreen: true,
   titleScreenDuration: TITLE_SCREEN_DURATION,
   showTitle: true,
+  titleSeparatorThickness: 0,
   titleStyle: {},
+  artistStyle: {},
   countInMode: DEFAULT_COUNT_IN_MODE,
   countInText: DEFAULT_COUNT_IN_TEXT,
   dynamicCountIns: DEFAULT_DYNAMIC_COUNT_INS,
@@ -161,6 +179,7 @@ export const DEFAULT_KARAOKE_OPTIONS: KaraokeOptions = {
   countInDuration: DEFAULT_COUNT_IN_DURATION,
   instrumentalThreshold: DEFAULT_INSTRUMENTAL_THRESHOLD,
   addStaggeredLines: true,
+  highlightMode: DEFAULT_HIGHLIGHT_MODE,
   useStoredDisplayPeriods: true,
   useBackground: false,
   backgroundFit: "fill",
@@ -209,6 +228,8 @@ const EVENT_FIELDS = [
   "Effect",
   "Text",
 ] as const;
+
+export const LYRICS_LAYER = 0;
 
 //
 // ASS Formatting helpers
@@ -544,10 +565,6 @@ export class LyricSegmentIterator {
   }
 }
 
-// Why a segment starts a row of its line: a `|` in the lyrics, or a wrap,
-// which may fall inside a syllable that was split in two to make it.
-export type RowStart = "break" | "wrap" | "wrapInSyllable";
-
 // What an event that continues a line starts with.
 // It draws nothing, and tells an import how to join the event to the one before.
 export const ROW_MARKERS: Record<RowStart, string> = {
@@ -597,7 +614,192 @@ export class LyricSegment {
   }
 }
 
-export type ScreenKind = "lyrics" | "title" | "instrumental";
+// What a lyrics line needs to highlight its syllables in any mode.
+export interface Highlight {
+  mode: HighlightMode;
+  // The style's colors after and before a syllable is sung, as values of a color tag.
+  sung: string;
+  unsung: string;
+  // The width of each fragment of text, drawn one after another in the line's style.
+  widths: (fragments: string[]) => number[];
+}
+
+// A syllable's colors, as values of a color tag.
+export interface SyllableColors {
+  sung: string;
+  unsung: string;
+  outline: string;
+  shadow: string;
+}
+
+function colorTags({ sung, unsung, outline, shadow }: SyllableColors): string {
+  return `\\1c${sung}\\2c${unsung}\\3c${outline}\\4c${shadow}`;
+}
+
+// A karaoke tag and the text it times. A pause between two segments has no text.
+interface KaraokeChunk {
+  text: string;
+  // In centiseconds.
+  duration: number;
+  countIn: boolean;
+  colors?: SyllableColors;
+  // Set on a pause that a word's sweep crosses without stopping.
+  dropped?: boolean;
+}
+
+/**
+ * The line's words, as the indices of their chunks. A word runs from a syllable to the next
+ * one that ends with whitespace, and takes in the pauses between its syllables.
+ */
+function karaokeWords(chunks: KaraokeChunk[]): number[][] {
+  const words: number[][] = [];
+  let word: number[] = [];
+  const close = () => {
+    while (word.length > 0 && chunks[word[word.length - 1]].text === "") word.pop();
+    if (word.length > 0) words.push(word);
+    word = [];
+  };
+  chunks.forEach((chunk, i) => {
+    if (chunk.countIn) {
+      close();
+    } else if (chunk.text === "") {
+      if (word.length > 0) word.push(i);
+    } else {
+      if (/^\s/.test(chunk.text)) close();
+      word.push(i);
+      if (/\s$/.test(chunk.text)) close();
+    }
+  });
+  close();
+  return words;
+}
+
+/**
+ * Spread each word's time over its syllables by their widths, so that a sweep crosses the word
+ * at one speed. The pauses inside a word are dropped, and the word still starts and ends on time.
+ */
+function spreadOverWords(chunks: KaraokeChunk[], widths: Highlight["widths"]): void {
+  for (const word of karaokeWords(chunks)) {
+    const sung = word.filter((i) => chunks[i].text !== "");
+    const sizes = widths(sung.map((i) => chunks[i].text));
+    const total = word.reduce((sum, i) => sum + chunks[i].duration, 0);
+    const width = sizes.reduce((sum, size) => sum + size, 0);
+    if (sung.length < 2 || width <= 0) continue;
+    let covered = 0;
+    let given = 0;
+    sung.forEach((i, j) => {
+      covered += sizes[j];
+      const until = Math.round((total * covered) / width);
+      chunks[i].duration = until - given;
+      given = until;
+    });
+    word.filter((i) => chunks[i].text === "").forEach((i) => (chunks[i].dropped = true));
+  }
+}
+
+// A syllable and the times for its karaoke tag.
+export interface KaraokeSyllable {
+  // The ASS text, including override tags and drawings.
+  text: string;
+  start: Timestamp;
+  end: Timestamp;
+  countIn: boolean;
+  // Set when the syllable isn't drawn in its style's colors.
+  colors?: SyllableColors;
+}
+
+/**
+ * Write a row's text with a karaoke tag before each syllable.
+ * The tags follow the highlight's mode. Without a highlight, every syllable is swept.
+ * Each syllable keeps its own tag and duration, from which an import reads the timings.
+ * As an exception, a sweep by word spreads the word's time over its syllables.
+ * "word-instant" and "none" set the colors with override tags, because the export's libass
+ * doesn't support `\kt`.
+ */
+export function karaokeText(
+  syllables: KaraokeSyllable[],
+  displayStartTime: Timestamp,
+  leadInText = "",
+  highlight?: Highlight,
+): string {
+  const mode = highlight?.mode ?? "sweep";
+  // The line starts with a tag that holds the karaoke back until the first syllable.
+  let singStartDelay = toCentiseconds(syllables[0].start) - toCentiseconds(displayStartTime);
+  if (singStartDelay < 0) {
+    const text = syllables.map((s) => s.text).join("");
+    console.error(`Negative line startTime: ${text}: ${singStartDelay}`);
+    singStartDelay = 0;
+  }
+  const chunks: KaraokeChunk[] = [];
+  let previousEnd: number | undefined = undefined;
+  for (const s of syllables) {
+    if (previousEnd !== undefined && previousEnd < s.start) {
+      const duration = toCentiseconds(s.start) - toCentiseconds(previousEnd);
+      chunks.push({ text: "", duration, countIn: false });
+    }
+    const duration = toCentiseconds(s.end) - toCentiseconds(s.start);
+    chunks.push({ text: s.text, duration, countIn: s.countIn, colors: s.colors });
+    previousEnd = s.end;
+  }
+  if (highlight && mode === "word-sweep") {
+    spreadOverWords(chunks, highlight.widths);
+  }
+  const wordStarts = new Set(karaokeWords(chunks).map((word) => word[0]));
+  const tag = mode === "sweep" || mode === "word-sweep" ? "kf" : "k";
+
+  // libass doesn't sweep a syllable that starts with whitespace, so that goes in the lead-in.
+  let line = `{\\k${singStartDelay}}` + leadInText;
+  let clock = singStartDelay;
+  // Writes the tags that keep the colors or switch them. Later syllables reuse the last one set.
+  let colorSwitch: ((colors: Pick<SyllableColors, "sung" | "unsung">) => string) | null = null;
+  chunks.forEach((chunk, i) => {
+    if (chunk.dropped) return;
+    let tags = `\\${tag}${chunk.duration}`;
+    if (highlight && !chunk.countIn && chunk.text !== "") {
+      const previous = colorSwitch;
+      // With both colors the same, the karaoke tags time the syllables but change nothing.
+      if (mode === "none") {
+        colorSwitch ??= ({ unsung }) => `\\1c${unsung}`;
+      } else if (mode === "word-instant" && wordStarts.has(i)) {
+        const at = clock * 10;
+        colorSwitch = ({ sung, unsung }) =>
+          `\\1c${unsung}\\2c${unsung}\\t(${at},${at + 1},\\1c${sung}\\2c${sung})`;
+      }
+      if (colorSwitch && colorSwitch !== previous && !chunk.colors) {
+        tags += colorSwitch(highlight);
+      }
+    }
+    if (chunk.colors) {
+      tags += colorTags(chunk.colors) + (colorSwitch?.(chunk.colors) ?? "");
+    }
+    line += `{${tags}}${chunk.text}`;
+    clock += chunk.duration;
+  });
+  return line;
+}
+
+const SEPARATOR_WIDTH_FRACTION = 0.75;
+// How much further apart the title separator moves the title and the artist,
+// on top of its thickness, as a multiple of the title's font size.
+const SEPARATOR_ROOM = 0.05;
+// How far the top of the capitals and the baseline are from the top of a row,
+// as multiples of the font size. Both were measured in three of the bundled fonts.
+const CAPITALS_TOP = 0.18;
+const BASELINE = 0.81;
+
+/**
+ * Create the horizontal line between the title and the artist, shown for as long as the title.
+ */
+function createTitleSeparator(title: LyricsLine, thickness: number): LyricsLine {
+  const width = Math.round(SUBTITLE_CANVAS.width * SEPARATOR_WIDTH_FRACTION);
+  const shape = `{\\p1}m 0 0 l ${width} 0 ${width} ${thickness} 0 ${thickness}{\\p0}`;
+  const separator = new LyricsLine([new LyricSegment(shape, title.timestamp, title.endTimestamp)]);
+  separator.customDisplayStartTime = title.customDisplayStartTime;
+  separator.customDisplayEndTime = title.customDisplayEndTime;
+  separator.fadeInDuration = title.fadeInDuration;
+  separator.fadeOutDuration = title.fadeOutDuration;
+  return separator;
+}
 
 export type LineSpacing = Pick<KaraokeOptions, "lineSpacing" | "topMargin">;
 
@@ -659,6 +861,14 @@ export class LyricsScreen {
 
   get slots(): number {
     return this.slotCount ?? this.lines.length;
+  }
+
+  /**
+   * The middle of the part of the canvas that the screen is centered in.
+   */
+  private get middle(): number {
+    const { top, height } = this.verticalZone ?? { top: 0, height: SUBTITLE_CANVAS.height };
+    return top + height / 2;
   }
 
   slotOf(lineInScreen: number): number {
@@ -727,16 +937,18 @@ export class LyricsScreen {
     // When confined to a lane (overlapping another voice), center the lines within the
     // lane regardless of the global alignment, so each voice stays a contiguous block.
     if (this.verticalZone) {
-      const laneMiddle = this.verticalZone.top + this.verticalZone.height / 2;
-      firstLineTopMargin = laneMiddle - blockHeight / 2;
+      // A block taller than its lane spills out of the lane, but stays inside the canvas.
+      firstLineTopMargin = Math.max(
+        0,
+        Math.min(this.middle - blockHeight / 2, SUBTITLE_CANVAS.height - blockHeight),
+      );
     } else {
       switch (alignment) {
         case VerticalAlignment.Top:
           firstLineTopMargin = fontSize * spacing.topMargin;
           break;
         case VerticalAlignment.Middle:
-          const screenMiddle = SUBTITLE_CANVAS.height / 2;
-          firstLineTopMargin = screenMiddle - blockHeight / 2;
+          firstLineTopMargin = this.middle - blockHeight / 2;
           break;
         case VerticalAlignment.Bottom:
           firstLineTopMargin = SUBTITLE_CANVAS.height - (slotCount + 1) * lineHeight;
@@ -746,38 +958,49 @@ export class LyricsScreen {
     return Math.round(firstLineTopMargin + slot * lineHeight);
   }
 
-  toAssEvents(
-    formatParams: Record<string, unknown>,
-    videoOptions: KaraokeOptions,
-    styleName: string = "Default",
-    actor: string = "Singer",
-  ) {
-    const self = this;
-    const shadow = shadowTags(videoOptions);
-    // The alignment lays out the lyrics. The title screen stays centred.
-    const alignment =
-      this.kind === "title" ? VerticalAlignment.Middle : videoOptions.verticalAlignment;
-    // A sweep tells singers to sing, so the title is drawn without one.
-    const sweep = this.kind !== "title";
-    const rowTops = (i: number) =>
-      range(self.slotOf(i), self.endSlotOf(i)).map((slot) =>
-        self.getLineY(slot, formatParams["Fontsize"] as number, alignment, videoOptions),
-      );
-    return (
-      this.lines
-        .flatMap((l, i) =>
-          l.toAssEvents(
-            self.startTimestamp ?? 0,
-            self.endTimestamp,
-            styleName,
-            rowTops(i),
-            shadow,
-            actor,
-            sweep,
-          ),
-        )
-        .join("\n") + "\n"
-    );
+  /**
+   * Get the thickness of the line between the title and the artist, rounded to 0.01.
+   * It is zero when the title or the artist is missing.
+   */
+  getSeparatorThickness({ titleSeparatorThickness = 0 }: KaraokeOptions): number {
+    const named = this.lines.filter(({ segments }) => segments.some(({ text }) => text.trim()));
+    return this.kind === "title" && named.length === 2
+      ? Math.round(titleSeparatorThickness * 100) / 100
+      : 0;
+  }
+
+  /**
+   * Get the Y coordinates of the rows of each line of the title screen, which is always centered.
+   * `fontSizes` holds the font size of each line.
+   */
+  getTitleRowTops(fontSizes: number[], options: KaraokeOptions): number[][] {
+    const thickness = this.getSeparatorThickness(options);
+    const room = thickness > 0 ? thickness + fontSizes[0] * SEPARATOR_ROOM : 0;
+    let nextLine = 0;
+    const offsets = this.lines.map(({ rowCount }, i) => {
+      const lineTop = nextLine;
+      const rowHeight = fontSizes[i] * options.lineSpacing;
+      nextLine += rowCount * rowHeight + (i === 0 ? room : 0);
+      return range(rowCount).map((row) => lineTop + row * rowHeight);
+    });
+    const lastRow = offsets.flat().at(-1) ?? 0;
+    const blockHeight = lastRow + (fontSizes.at(-1) ?? 0) * GLYPH_BLOCK_RATIO;
+    const top = this.middle - blockHeight / 2;
+    return offsets.map((rows) => rows.map((offset) => Math.round(top + offset)));
+  }
+
+  /**
+   * Get the Y coordinate of the top of the title separator,
+   * which is centered between the title's baseline and the artist's capitals.
+   */
+  getTitleSeparatorTop(
+    rowTops: number[][],
+    [titleSize, artistSize]: number[],
+    thickness: number,
+  ): number {
+    const baseline = rowTops[0][rowTops[0].length - 1] + titleSize * BASELINE;
+    const capitals = rowTops[1][0] + artistSize * CAPITALS_TOP;
+    return Math.round((baseline + capitals - thickness) / 2);
   }
 
   adjustTimestamps(adjustment: number): LyricsScreen {
@@ -901,98 +1124,6 @@ export class LyricsLine {
 
   addSegmentsToFront(newSegments: LyricSegment[]) {
     this.segments.unshift(...newSegments);
-  }
-
-  decorateAssLine(segments: LyricSegment[], displayStartTime: Timestamp, leadInText = ""): string {
-    // Decorate the line with karaoke tags
-    // An ASS line starts with {k<digits>} which is centiseconds within the current
-    // line to start animating.
-    // That is followed by {\kf<digits>} which is how long to animate the text
-    // following the tag.
-
-    // Delay between line display and start of line animation
-    let singStartDelay = toCentiseconds(segments[0].timestamp) - toCentiseconds(displayStartTime);
-    if (singStartDelay < 0) {
-      console.error(`Negative line startTime: ${this}: ${singStartDelay}`);
-      singStartDelay = 0;
-    }
-    // libass doesn't sweep a syllable that starts with whitespace, so that goes in the lead-in.
-    let line = `{\\k${singStartDelay}}` + leadInText;
-    let previousEnd: number | undefined = undefined;
-    for (const s of segments) {
-      if (previousEnd !== undefined && previousEnd < s.timestamp) {
-        // Insert a blank segment to represent a gap between segments
-        const blankSegment = new LyricSegment("", previousEnd, s.timestamp);
-        line += blankSegment.toAss();
-      }
-      line += s.toAss();
-      previousEnd = s.endTimestamp;
-    }
-    return this.addAssFades(line);
-  }
-
-  /**
-   * The line's Dialogue events, one per row, each at the top given for its row.
-   */
-  toAssEvents(
-    screenStart: Timestamp,
-    screenEnd: Timestamp,
-    style: string,
-    rowTops: number[],
-    tags: string = "",
-    actor: string = "Singer",
-    sweep: boolean = true,
-  ): string[] {
-    if (isNaN(this.timestamp) || isNaN(screenStart) || isNaN(screenEnd)) {
-      console.error("NaN value for line", this.toString(), screenStart, screenEnd);
-      throw Error("NaN value for timestamp");
-    }
-    const displayStart = this.customDisplayStartTime ?? screenStart;
-    const displayEnd = this.customDisplayEndTime ?? screenEnd;
-    const rows = this.rows;
-    // The whitespace between two rows starts the second, since a reader may trim the end of the
-    // line that holds the first. libass draws whitespace at neither end of a row.
-    const spaces = rows.map(() => "");
-    for (let row = 1; row < rows.length; row++) {
-      const previous = rows[row - 1];
-      const last = previous[previous.length - 1];
-      const [space] = last.text.match(/\s+$/) ?? [""];
-      if (space) {
-        previous[previous.length - 1] = last.withText(last.text.slice(0, -space.length));
-        spaces[row] = space;
-      }
-    }
-    return rows.map((segments, row) => {
-      const text =
-        (row > 0 ? ROW_MARKERS[segments[0].rowStart!] : "") +
-        tags +
-        (sweep
-          ? this.decorateAssLine(segments, displayStart, spaces[row])
-          : this.addAssFades(spaces[row] + segments.map((s) => s.text).join("")));
-      const event: Record<(typeof EVENT_FIELDS)[number], string | number> = {
-        Layer: 0,
-        Start: floatToTimecode(displayStart),
-        End: floatToTimecode(displayEnd),
-        Style: style,
-        Name: actor,
-        MarginL: 0,
-        MarginR: 0,
-        MarginV: rowTops[row],
-        Effect: "",
-        Text: text,
-      };
-      return `Dialogue: ${EVENT_FIELDS.map((field) => event[field]).join(",")}`;
-    });
-  }
-
-  addAssFades(assLine: string): string {
-    if (this.fadeInDuration == 0 && this.fadeOutDuration == 0) {
-      return assLine;
-    }
-    return (
-      `{\\fad(${Math.floor(this.fadeInDuration * 1000)},${Math.floor(this.fadeOutDuration * 1000)})}` +
-      assLine
-    );
   }
 
   adjustTimestamps(adjustment: number): LyricsLine {
@@ -1169,16 +1300,24 @@ function buildDisplayParams(formatParams: Object, styleName: string): Record<str
   return displayParams;
 }
 
-const TITLE_STYLE_NAME = "Title";
+// The ASS styles of the title screen's lines.
+const TITLE_STYLE_NAMES = ["Title", "Artist"];
 
 /**
- * The options the title is drawn with, or null when they would draw it like the lyrics.
+ * Get the options that each line of the title screen is drawn with: the title's, then the artist's.
  */
-function ownTitleOptions(options: KaraokeOptions): KaraokeOptions | null {
+function titleScreenOptions(options: KaraokeOptions): KaraokeOptions[] {
   const title = applyVoiceStyle(options, options.titleStyle);
-  const looks = (o: KaraokeOptions) =>
-    JSON.stringify([buildDisplayParams(optionsToFormatParams(o), ""), shadowTags(o)]);
-  return looks(title) === looks(options) ? null : title;
+  return [title, applyVoiceStyle(title, options.artistStyle)];
+}
+
+/**
+ * Check whether two sets of options draw text in the same style.
+ */
+function sameLook(a: KaraokeOptions, b: KaraokeOptions): boolean {
+  const look = (options: KaraokeOptions) =>
+    JSON.stringify([buildDisplayParams(optionsToFormatParams(options), ""), shadowTags(options)]);
+  return look(a) === look(b);
 }
 
 // The [Script Info] field holding the settings the subtitles can't show, as one line of YAML.
@@ -1193,23 +1332,323 @@ export interface VoiceTrackRender {
   options: KaraokeOptions;
 }
 
-// Render one ASS document from one or more styled tracks. Each track contributes its own
-// [V4+ Styles] row and its screens' events, tagged with that track's style. All tracks
-// share the same style field set (Format line), since displayParams always has every key.
-function renderAssDocument(
-  tracks: VoiceTrackRender[],
+// An ASS style, with the options it draws.
+export interface SceneStyle {
+  styleName: string;
+  displayParams: Record<string, unknown>;
+  options: KaraokeOptions;
+}
+
+// A scene and the styles to draw it with.
+export interface StyledScene {
+  scene: Scene;
+  // The styles of the scene's voices, then the title screen's own.
+  styles: SceneStyle[];
+  // The index of each scene line's style.
+  lineStyles: number[];
+  // The ASS text of each scene syllable, including override tags and drawings.
+  assTexts: string[];
+  // The colors of each scene syllable. Unset when every syllable is drawn in its style's colors.
+  colors?: SyllableColors[];
+}
+
+/**
+ * Get a syllable's plain text from its ASS text, without override blocks or drawings.
+ */
+function plainText(ass: string): string {
+  let drawing = false;
+  let text = "";
+  for (const [chunk, block] of ass.matchAll(/(\{[^}]*\})|[^{]+|\{/g)) {
+    if (block) {
+      const scale = /\\p(\d+)/.exec(block);
+      drawing = scale ? Number(scale[1]) > 0 : drawing;
+    } else if (!drawing) {
+      text += chunk;
+    }
+  }
+  return text;
+}
+
+function syllableKind(screen: LyricsScreen, segment: LyricSegment): SyllableKind {
+  if (screen.kind === "title") {
+    return "title";
+  }
+  if (screen.kind === "instrumental") {
+    return "bar";
+  }
+  return segment.countIn ? "countIn" : "sung";
+}
+
+/**
+ * Create the scene of the laid-out voices, with the styles to draw it with.
+ * `backgroundOffset` only affects the time map, so it isn't needed to write the subtitles.
+ */
+export function createStyledScene(renders: VoiceTrackRender[], backgroundOffset = 0): StyledScene {
+  const styles = renders.map(({ styleName, displayParams, options }): SceneStyle => ({
+    styleName,
+    displayParams,
+    options,
+  }));
+  // The index of the style of each line of the title screen.
+  // The title shares the lyrics' style when it looks the same, and the artist the title's.
+  const titleStyles: number[] = [];
+  if (renders[0]?.screens.some((screen) => screen.kind === "title")) {
+    let inherited = 0;
+    titleScreenOptions(renders[0].options).forEach((options, i) => {
+      if (!sameLook(options, styles[inherited].options)) {
+        const styleName = TITLE_STYLE_NAMES[i];
+        const displayParams = buildDisplayParams(optionsToFormatParams(options), styleName);
+        styles.push({ styleName, displayParams, options });
+        inherited = styles.length - 1;
+      }
+      titleStyles.push(inherited);
+    });
+  }
+  const lineStyles: number[] = [];
+  const scene: Scene = {
+    canvas: { width: SUBTITLE_CANVAS.width, height: SUBTITLE_CANVAS.height },
+    timeMap: { songDelay: renders.length > 0 ? songOffset(renders[0]) : 0, backgroundOffset },
+    voices: renders.map(({ voice }) => ({ name: voice })),
+    screens: [],
+    lines: [],
+    syllables: [],
+  };
+  const assTexts: string[] = [];
+  // A segment shown in two places is the same object in both.
+  const segments = new Map<LyricSegment, number>();
+  renders.forEach((render, voice) => {
+    for (const screen of render.screens) {
+      const { options } = render;
+      const screenStyles = screen.lines.map((_, i) =>
+        screen.kind === "title" ? titleStyles[i] : voice,
+      );
+      const fontSizes = screenStyles.map((style) => styles[style].displayParams.Fontsize as number);
+      // The alignment lays out the lyrics. The title screen stays centred.
+      const rowTops =
+        screen.kind === "title"
+          ? screen.getTitleRowTops(fontSizes, options)
+          : screen.lines.map((_, i) =>
+              range(screen.slotOf(i), screen.endSlotOf(i)).map((slot) =>
+                screen.getLineY(slot, fontSizes[i], options.verticalAlignment, options),
+              ),
+            );
+      const lines = [...screen.lines];
+      const thickness = screen.getSeparatorThickness(options);
+      if (thickness > 0) {
+        const separatorTop = screen.getTitleSeparatorTop(rowTops, fontSizes, thickness);
+        lines.splice(1, 0, createTitleSeparator(lines[0], thickness));
+        rowTops.splice(1, 0, [separatorTop]);
+        screenStyles.splice(1, 0, screenStyles[0]);
+      }
+      lineStyles.push(...screenStyles);
+      const start = screen.startTimestamp ?? 0;
+      const end = screen.endTimestamp;
+      const zone = screen.verticalZone;
+      scene.screens.push({
+        kind: screen.kind,
+        voice,
+        start,
+        end,
+        lane: zone ? { top: zone.top, height: zone.height } : null,
+      });
+      lines.forEach((line, lineInScreen) => {
+        const tops = rowTops[lineInScreen];
+        const where = { voice, screen: scene.screens.length - 1, line: scene.lines.length };
+        const rows = line.rows.map((row, rowInLine) => ({
+          top: tops[rowInLine],
+          ...(rowInLine > 0 ? { startedBy: row[0].rowStart } : {}),
+          syllables: row.map((segment) => {
+            if (!segments.has(segment)) {
+              segments.set(segment, segments.size);
+            }
+            assTexts.push(segment.text);
+            return (
+              scene.syllables.push({
+                segment: segments.get(segment)!,
+                kind: syllableKind(screen, segment),
+                text: plainText(segment.text),
+                start: segment.timestamp,
+                end: segment.endTimestamp ?? segment.timestamp,
+                ...where,
+                row: rowInLine,
+              }) - 1
+            );
+          }),
+        }));
+        scene.lines.push({
+          voice,
+          screen: where.screen,
+          shownFrom: line.customDisplayStartTime ?? start,
+          shownUntil: line.customDisplayEndTime ?? end,
+          fadeIn: line.fadeInDuration,
+          fadeOut: line.fadeOutDuration,
+          rows,
+        });
+      });
+    }
+  });
+  return {
+    scene,
+    styles,
+    lineStyles,
+    assTexts,
+  };
+}
+
+function fadeTag({ fadeIn, fadeOut }: SceneLine): string {
+  if (fadeIn == 0 && fadeOut == 0) {
+    return "";
+  }
+  return `{\\fad(${Math.floor(fadeIn * 1000)},${Math.floor(fadeOut * 1000)})}`;
+}
+
+/**
+ * Write the line's Dialogue events, one per row.
+ */
+function lineEvents(
+  { scene, assTexts, colors }: StyledScene,
+  line: SceneLine,
+  style: string,
+  tags: string,
+  actor: string,
+  sweep: boolean,
+  highlight?: Highlight,
+  layer = LYRICS_LAYER,
+): string[] {
+  const screen = scene.screens[line.screen];
+  const first = line.rows[0]?.syllables[0];
+  const start = first === undefined ? 0 : scene.syllables[first].start;
+  if (isNaN(start) || isNaN(screen.start) || isNaN(screen.end)) {
+    console.error("NaN value for line", line, screen);
+    throw Error("NaN value for timestamp");
+  }
+  const rows = line.rows.map(({ syllables }) =>
+    syllables.map((i): KaraokeSyllable => ({
+      text: assTexts[i],
+      start: scene.syllables[i].start,
+      end: scene.syllables[i].end,
+      countIn: scene.syllables[i].kind === "countIn",
+      ...(colors && { colors: colors[i] }),
+    })),
+  );
+  // The whitespace between two rows starts the second, since a reader may trim the end of the
+  // line that holds the first. libass draws whitespace at neither end of a row.
+  const spaces = rows.map(() => "");
+  for (let row = 1; row < rows.length; row++) {
+    const last = rows[row - 1][rows[row - 1].length - 1];
+    const [space] = last.text.match(/\s+$/) ?? [""];
+    if (space) {
+      last.text = last.text.slice(0, -space.length);
+      spaces[row] = space;
+    }
+  }
+  return rows.map((syllables, row) => {
+    const text =
+      (row > 0 ? ROW_MARKERS[line.rows[row].startedBy!] : "") +
+      tags +
+      fadeTag(line) +
+      (sweep
+        ? karaokeText(syllables, line.shownFrom, spaces[row], highlight)
+        : spaces[row] +
+          syllables.map((s) => (s.colors ? `{${colorTags(s.colors)}}` : "") + s.text).join(""));
+    const event: Record<(typeof EVENT_FIELDS)[number], string | number> = {
+      Layer: layer,
+      Start: floatToTimecode(line.shownFrom),
+      End: floatToTimecode(line.shownUntil),
+      Style: style,
+      Name: actor,
+      MarginL: 0,
+      MarginR: 0,
+      MarginV: line.rows[row].top,
+      Effect: "",
+      Text: text,
+    };
+    return `Dialogue: ${EVENT_FIELDS.map((field) => event[field]).join(",")}`;
+  });
+}
+
+export function lineStyle({ styles, lineStyles }: StyledScene, line: number): SceneStyle {
+  return styles[lineStyles[line]];
+}
+
+/**
+ * Get a voice's name for the actor field.
+ * The field ends at a comma, and an import reads the voice back from it.
+ */
+function actorName(scene: Scene, voice: number): string {
+  return scene.voices[voice].name.replace(/,/g, " ").trim() || "Singer";
+}
+
+/**
+ * Write the events of every line without a sweep, each line on a layer of its own.
+ * Lines shown at the same height would otherwise push each other away.
+ */
+export function stillAssEvents(
+  styled: StyledScene,
+  fonts: FontLibrary,
+  firstLayer: number,
+): string {
+  const { scene } = styled;
+  return scene.lines
+    .map((line, i) => {
+      const { styleName, displayParams, options } = lineStyle(styled, i);
+      const fontName = displayParams.Fontname as string;
+      const events = lineEvents(
+        styled,
+        line,
+        styleName,
+        shadowTags(options),
+        actorName(scene, line.voice),
+        false,
+        undefined,
+        firstLayer + i,
+      );
+      return withFallbackFonts(events.join("\n") + "\n", fontName, fonts.covered(fontName));
+    })
+    .join("");
+}
+
+export function lineAssEvents(
+  styled: StyledScene,
+  lineIndex: number,
+  widths: Highlight["widths"] = (fragments) => fragments.map((fragment) => fragment.length),
+): string {
+  const { scene } = styled;
+  const line = scene.lines[lineIndex];
+  const { kind } = scene.screens[line.screen];
+  const { styleName, displayParams, options } = lineStyle(styled, lineIndex);
+  const actor = actorName(scene, line.voice);
+  // A sweep tells singers to sing, so the title is drawn without one.
+  const sweep = kind !== "title";
+  const colorTag = (key: string) => `&H${String(displayParams[key]).slice(-6)}&`;
+  // Only lyrics follow the mode. The instrumental bar shows how long the break has left,
+  // so it always sweeps.
+  const highlight: Highlight | undefined =
+    kind === "lyrics"
+      ? {
+          mode: options.highlightMode ?? DEFAULT_HIGHLIGHT_MODE,
+          sung: colorTag("PrimaryColour"),
+          unsung: colorTag("SecondaryColour"),
+          widths,
+        }
+      : undefined;
+  const shadow = shadowTags(options);
+  return lineEvents(styled, line, styleName, shadow, actor, sweep, highlight).join("\n") + "\n";
+}
+
+/**
+ * Render one ASS document from a scene. Each voice contributes its own [V4+ Styles] row and its
+ * screens' events, tagged with that voice's style. All voices share the same style field set
+ * (Format line), since displayParams always has every key.
+ */
+export function renderAssDocument(
+  styled: StyledScene,
   fonts: FontLibrary,
   projectSettings?: string,
 ): string {
-  const formatKeys = Object.keys(tracks[0].displayParams);
-  const titled = tracks[0].screens.some((screen) => screen.kind === "title");
-  const titleOptions = titled ? ownTitleOptions(tracks[0].options) : null;
-  const titleStyle = titleOptions && {
-    styleName: TITLE_STYLE_NAME,
-    displayParams: buildDisplayParams(optionsToFormatParams(titleOptions), TITLE_STYLE_NAME),
-    options: titleOptions,
-  };
-  const styleLines = [...tracks, ...(titleStyle ? [titleStyle] : [])]
+  const { scene, styles } = styled;
+  const formatKeys = Object.keys(styles[0].displayParams);
+  const styleLines = styles
     .map((t) => `Style: ${formatKeys.map((k) => t.displayParams[k]).join(",")}`)
     .join("\n");
   // The canvas the line positions in getLineY were computed against.
@@ -1229,7 +1668,7 @@ PlayResY: ${videoHeight}
 ScaledBorderAndShadow: yes
 YCbCr Matrix: None
 WrapStyle: 2
-Audio Delay: ${songOffset(tracks[0]).toFixed(3)}
+Audio Delay: ${scene.timeMap.songDelay.toFixed(3)}
 ${projectSettings ? `${PROJECT_SETTINGS_KEY}: ${projectSettings}\n` : ""}
 [V4+ Styles]
 Format: ${formatKeys.join(", ")}
@@ -1238,17 +1677,14 @@ ${styleLines}
 [Events]
 Format: ${EVENT_FIELDS.join(", ")}
 `;
-  for (const track of tracks) {
-    // The actor field ends at a comma, and an import reads the voice back from it.
-    const actor = track.voice.replace(/,/g, " ").trim() || "Singer";
-    for (const screen of track.screens) {
-      const { displayParams, styleName, options } =
-        screen.kind === "title" && titleStyle ? titleStyle : track;
-      const fontName = displayParams.Fontname as string;
-      const events = screen.toAssEvents(displayParams, options, styleName, actor);
-      assText += withFallbackFonts(events, fontName, fonts.covered(fontName));
-    }
-  }
+  scene.lines.forEach((_, line) => {
+    const { displayParams } = lineStyle(styled, line);
+    const fontName = displayParams.Fontname as string;
+    const widths = (fragments: string[]) =>
+      fonts.widths(fragments, fontName, displayParams.Fontsize as number);
+    const events = lineAssEvents(styled, line, widths);
+    assText += withFallbackFonts(events, fontName, fonts.covered(fontName));
+  });
   return assText;
 }
 
@@ -1260,7 +1696,7 @@ function createSubtitles(
 ): string {
   const displayParams = buildDisplayParams(formatParams, "Default");
   return renderAssDocument(
-    [{ voice: "", styleName: "Default", displayParams, screens, options }],
+    createStyledScene([{ voice: "", styleName: "Default", displayParams, screens, options }]),
     fonts,
   );
 }
@@ -1287,6 +1723,7 @@ function createAutomaticScreens(
   const compiled = tracks.map(({ segments }) =>
     denormalizeTimestamps(compileLyricTimings(resolveStarts(segments)), songDuration),
   );
+  const minLead = minimumLead(compiled);
   const primary = tracks[0].options;
   const quickStart = quickStartDelay(firstStarts(compiled), primary);
   const counted = compiled.map((screens, i) => {
@@ -1312,9 +1749,9 @@ function createAutomaticScreens(
     } else if (titled) {
       screens = addTitleScreen(screens, title, artist, introLength, duration);
     }
-    wrapScreens(screens, options, applyVoiceStyle(options, options.titleStyle), fonts);
+    wrapScreens(screens, options, titleScreenOptions(options), fonts);
     if (options.addStaggeredLines) {
-      screens = displayQuickLinesEarly(screens, options);
+      screens = displayQuickLinesEarly(screens, options, minLead);
     }
     screens = addOverlappingCountIns(screens, options);
     if (tracks.length === 1 && options.instrumentalThreshold > 0) {
@@ -1347,6 +1784,7 @@ export function createScreens(
     artist,
     fonts,
   );
+  screens = showLinesByTheirStart(screens);
   if (options.useStoredDisplayPeriods) {
     screens = applyStoredDisplayPeriods(screens);
     endTitleScreenBy(screens, earliestStoredStart(screens));
@@ -1447,56 +1885,130 @@ function shownFrom(screen: LyricsScreen): Timestamp {
   );
 }
 
-/**
- * The screens joined by chains of overlaps between different voices, with the index of each
- * screen's voice. Overlaps within a voice don't join screens, since a voice's staggered screens
- * would otherwise chain most of a song together.
- */
-function crossVoiceOverlapGroups(
-  renders: VoiceTrackRender[],
-): { screen: LyricsScreen; voice: number }[][] {
-  const unplaced = new Set(
-    renders.flatMap((render, voice) => render.screens.map((screen) => ({ screen, voice }))),
-  );
-  const groups: { screen: LyricsScreen; voice: number }[][] = [];
-  for (const seed of unplaced) {
-    unplaced.delete(seed);
-    const group = [seed];
-    for (const { screen, voice } of group) {
-      for (const other of unplaced) {
-        if (other.voice !== voice && screensOverlapInTime(screen, other.screen)) {
-          unplaced.delete(other);
-          group.push(other);
-        }
-      }
-    }
-    groups.push(group);
-  }
-  return groups;
+type Lane = { top: number; height: number };
+
+// Screens of one voice that share a lane.
+interface LaneUnit {
+  voice: number;
+  screens: LyricsScreen[];
+  // The height of the unit's tallest block.
+  need: number;
+  lane: Lane | null;
 }
 
 /**
- * Per-voice vertical lanes (the "centered alone, lanes when overlapping" layout).
- * Screens joined by overlaps between voices share the height between the voices in that group
- * (the first voice on top), so simultaneous voices stack as separate blocks instead of letting
- * libass's collision-avoidance interleave them, and the lanes fill the screen.
- * Any other screen keeps its default full-height centered layout.
+ * Get the height of a screen's block, from the top of its first slot to the bottom of the glyphs in
+ * its last slot.
+ */
+function blockHeight(screen: LyricsScreen, { font, lineSpacing }: KaraokeOptions): number {
+  return (screen.slots - 1) * font.size * lineSpacing + font.size * GLYPH_BLOCK_RATIO;
+}
+
+/**
+ * Group each voice's screens into units that share a lane: a screen, then the staggered screens
+ * after it for as long as the unit and the staggered screen both overlap another voice.
+ * A staggered screen's early lines only fill the slots left by the previous screen's lines
+ * when both screens are in the same lane.
+ * Following a staggered screen that overlaps no other voice into a lane would put every screen
+ * staggered after it in that lane too, possibly down to the end of the song.
+ */
+function laneUnits(renders: VoiceTrackRender[]): LaneUnit[] {
+  const units: LaneUnit[] = [];
+  renders.forEach(({ screens, options }, voice) => {
+    const others = renders.flatMap((render, other) => (other === voice ? [] : render.screens));
+    let unit: LaneUnit | undefined;
+    let unitOverlaps = false;
+    for (const screen of screens) {
+      const overlaps = others.some((other) => screensOverlapInTime(screen, other));
+      if (unit && screen.staggered && overlaps && unitOverlaps) {
+        unit.screens.push(screen);
+        unit.need = Math.max(unit.need, blockHeight(screen, options));
+      } else {
+        unit = { voice, screens: [screen], need: blockHeight(screen, options), lane: null };
+        units.push(unit);
+        unitOverlaps = overlaps;
+      }
+    }
+  });
+  return units;
+}
+
+/**
+ * Check whether a screen of `a` and a screen of `b` are shown at the same time.
+ */
+function unitsOverlap(a: LaneUnit, b: LaneUnit): boolean {
+  return a.screens.some((screen) => b.screens.some((other) => screensOverlapInTime(screen, other)));
+}
+
+/**
+ * Get the lane of `unit`, between the lanes of the voices above and below it.
+ * Each voice that overlaps the unit gets the height its tallest overlapping block needs, plus an
+ * equal share of the height left over. When the voices need more than the canvas, every share
+ * shrinks in proportion.
+ * A lane in `placed` stays where it is, so the unit's lane only takes the height those lanes leave.
+ */
+function laneFor(unit: LaneUnit, overlapping: LaneUnit[], placed: Set<LaneUnit>): Lane {
+  const { height } = SUBTITLE_CANVAS;
+  const needs = new Map<number, number>([[unit.voice, unit.need]]);
+  for (const { voice, need } of overlapping) {
+    needs.set(voice, Math.max(needs.get(voice) ?? 0, need));
+  }
+  const voices = sortBy([...needs.keys()]);
+  const total = sum([...needs.values()]);
+  const share = (voice: number) =>
+    total <= height
+      ? needs.get(voice)! + (height - total) / voices.length
+      : (needs.get(voice)! * height) / total;
+  let top = sum(voices.filter((voice) => voice < unit.voice).map(share));
+  let bottom = top + share(unit.voice);
+
+  const fixed = overlapping.flatMap((other) =>
+    other.lane && placed.has(other) ? [{ voice: other.voice, lane: other.lane }] : [],
+  );
+  const upper = Math.max(
+    0,
+    ...fixed.filter(({ voice }) => voice < unit.voice).map(({ lane }) => lane.top + lane.height),
+  );
+  const lower = Math.min(
+    height,
+    ...fixed.filter(({ voice }) => voice > unit.voice).map(({ lane }) => lane.top),
+  );
+  top = Math.max(top, upper);
+  bottom = Math.min(bottom, lower);
+  if (bottom - top < unit.need) {
+    // The lane grows around its middle, as far as the placed lanes allow.
+    const grown = Math.max(0, Math.min(unit.need, lower - upper));
+    top = Math.min(Math.max((top + bottom) / 2 - grown / 2, upper), lower - grown);
+    bottom = top + grown;
+  }
+  return { top: Math.round(top), height: Math.round(bottom) - Math.round(top) };
+}
+
+/**
+ * Give a lane to each unit of screens that overlaps another voice, so that simultaneous voices
+ * stack as separate blocks, the first voice on top, instead of libass's collision avoidance
+ * interleaving them.
+ * The lanes are placed in the order their units appear, and a lane never moves for a later one.
+ * Any other screen keeps its full-height layout.
  * This runs on the automatic periods, so a stored period never moves a line to another height.
  */
 function assignVoiceLanes(renders: VoiceTrackRender[]): void {
-  for (const group of crossVoiceOverlapGroups(renders)) {
-    const voices = sortBy(uniq(group.map(({ voice }) => voice)));
-    if (voices.length < 2) {
-      continue;
+  const units = laneUnits(renders);
+  const placed = new Set<LaneUnit>();
+  const appears = (unit: LaneUnit) => shownFrom(unit.screens[0]);
+  for (const unit of sortBy(units, [appears, ({ voice }) => voice])) {
+    const overlapping = units.filter(
+      (other) => other.voice !== unit.voice && unitsOverlap(unit, other),
+    );
+    if (overlapping.length > 0) {
+      unit.lane = laneFor(unit, overlapping, placed);
     }
-    const height = SUBTITLE_CANVAS.height / voices.length;
-    for (const { screen, voice } of group) {
-      screen.verticalZone = { top: voices.indexOf(voice) * height, height };
-    }
+    placed.add(unit);
   }
-  // A staggered screen's early lines only fill the slots the previous screen's lines leave
-  // when both screens are laid out in the same lane, or both out of a lane.
-  // Moving the other screen too would move its own staggered neighbour, and so on down the song.
+  for (const { screens, lane } of units) {
+    screens.forEach((screen) => (screen.verticalZone = lane && { ...lane }));
+  }
+  // A staggered screen's early lines need the lane of the screen before it.
   for (const render of renders) {
     for (const [i, screen] of render.screens.entries()) {
       const previous = render.screens[i - 1];
@@ -1550,6 +2062,7 @@ export function layOutVoices(
   assignVoiceLanes(renders);
   for (const render of renders) {
     placeStaggeredScreens(render.screens, render.options);
+    render.screens = showLinesByTheirStart(render.screens);
     if (render.options.useStoredDisplayPeriods) {
       render.screens = applyStoredDisplayPeriods(render.screens);
     }
@@ -1586,7 +2099,7 @@ export function createMultiVoiceAssFile(
     return "";
   }
   return renderAssDocument(
-    layOutVoices(tracks, songDuration, title, artist, fonts),
+    createStyledScene(layOutVoices(tracks, songDuration, title, artist, fonts)),
     fonts,
     projectSettings,
   );

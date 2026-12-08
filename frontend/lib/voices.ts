@@ -37,7 +37,7 @@ export interface AnnotatedLyrics {
   lyricTextByVoice: Record<VoiceId, string>;
 }
 
-function parseMembers(tagContent: string): VoiceId[] {
+export function parseMembers(tagContent: string): VoiceId[] {
   return tagContent
     .split("+")
     .map((s) => s.trim())

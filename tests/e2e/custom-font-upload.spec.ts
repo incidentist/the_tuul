@@ -228,7 +228,7 @@ test.describe("Font Library", () => {
     await expect(fontSelect(page)).toHaveValue("Trebuchet MS");
   });
 
-  test("a voice and the title pick from the same uploaded faces", async ({ page }) => {
+  test("a voice, the title and the artist pick from the same uploaded faces", async ({ page }) => {
     await navigateToTab(page, TabId.SongInfo);
     await page.locator('[name="lyrics-file-upload"] input[type="file"]').setInputFiles({
       name: "duet.txt",
@@ -243,12 +243,18 @@ test.describe("Font Library", () => {
     await ben.getByRole("combobox").first().selectOption("Noto Sans Regular");
     const title = page.locator(".style-override-row").filter({ hasText: "Title" });
     await title.getByRole("combobox").first().selectOption("Noto Sans Bold");
+    const artist = page.locator(".style-override-row").filter({ hasText: "Artist" });
+    await artist.getByText("Custom style").click();
+    // The artist starts from the title's font.
+    await expect(artist.getByRole("combobox").first()).toHaveValue("Noto Sans Bold");
+    await artist.getByRole("combobox").first().selectOption("Georgia");
 
     await page.reload();
     await openFontSettings(page);
 
     await expect(ben.getByRole("combobox").first()).toHaveValue("Noto Sans Regular");
     await expect(title.getByRole("combobox").first()).toHaveValue("Noto Sans Bold");
+    await expect(artist.getByRole("combobox").first()).toHaveValue("Georgia");
     await expect(fontSelect(page)).toHaveValue("Trebuchet MS");
   });
 });

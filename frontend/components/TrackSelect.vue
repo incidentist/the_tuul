@@ -4,21 +4,15 @@
     :model-value="selected"
     @update:model-value="(v: string) => $emit('update:modelValue', v)"
   >
+    <option v-if="includeAuto" value="auto">Automatic</option>
     <option v-if="includeFull" value="full">Full track</option>
-    <optgroup
-      v-for="group in groups"
-      :key="group.label"
-      :label="`${kindLabel} · ${group.tracks[kind]}`"
-    >
-      <option v-for="entry in group.models" :key="entry.model" :value="entry.model">
-        {{ entry.short }}
-      </option>
-    </optgroup>
-    <optgroup v-if="fileOptions.length > 0" :label="`${kindLabel} · uploaded`">
-      <option v-for="option in fileOptions" :key="option.source" :value="option.source">
-        {{ option.name }}
-      </option>
-    </optgroup>
+    <template v-for="stems in stemsByKind" :key="stems.kind">
+      <optgroup v-for="group in stems.groups" :key="group.label" :label="group.label">
+        <option v-for="option in group.options" :key="option.value" :value="option.value">
+          {{ option.name }}
+        </option>
+      </optgroup>
+    </template>
   </b-select>
 </template>
 
@@ -26,27 +20,36 @@
 import { defineComponent, PropType } from "vue";
 import { BSelect } from "buefy";
 import { useMediaStore } from "@/stores/media";
-import { TrackSource } from "@/types";
-import { SEPARATION_MODEL_GROUPS, SeparationModelGroup } from "@/lib/separationModels";
-import { parseFileSource } from "@/lib/trackSources";
+import { TrackKind, TrackSource } from "@/types";
+import { SEPARATION_MODEL_GROUPS } from "@/lib/separationModels";
+import { parseFileSource, stemChoice, StemChoice } from "@/lib/trackSources";
 
-// Picks between the full song and the tracks of one kind that separations and uploads left.
-// The value is "full" or a track source.
+const KIND_LABELS: Record<TrackKind, string> = { vocals: "Vocals", backing: "Backing" };
+
+interface StemGroup {
+  label: string;
+  options: { value: StemChoice; name: string }[];
+}
+
+// Picks the full song, a stem from a separation or an uploaded track.
+// The value is "auto", "full" or a stem.
+// When both kinds are offered, the value of a model's stem includes its kind.
 export default defineComponent({
   components: { BSelect },
   props: {
     kind: {
-      type: String as PropType<"vocals" | "backing">,
+      type: [String, Array] as PropType<TrackKind | TrackKind[]>,
       required: true,
     },
     modelValue: {
-      type: String as PropType<"full" | TrackSource | null>,
+      type: String as PropType<"auto" | "full" | StemChoice | null>,
       default: null,
     },
     includeFull: {
       type: Boolean,
       default: true,
     },
+    includeAuto: Boolean,
     expanded: Boolean,
   },
   emits: ["update:modelValue"],
@@ -54,28 +57,44 @@ export default defineComponent({
     return { mediaStore: useMediaStore() };
   },
   computed: {
-    sources(): TrackSource[] {
-      return this.kind === "vocals" ? this.mediaStore.vocalSources : this.mediaStore.backingSources;
+    kinds(): TrackKind[] {
+      return Array.isArray(this.kind) ? this.kind : [this.kind];
     },
-    kindLabel(): string {
-      return this.kind === "vocals" ? "Vocals" : "Backing";
-    },
-    fileOptions(): { source: TrackSource; name: string }[] {
-      return this.sources.flatMap((source) => {
-        const file = parseFileSource(source);
-        return file ? [{ source, name: file.name }] : [];
+    stemsByKind(): { kind: TrackKind; groups: StemGroup[] }[] {
+      return this.kinds.map((kind) => {
+        const sources = this.sourcesOf(kind);
+        const models = SEPARATION_MODEL_GROUPS.map((group) => ({
+          label: `${KIND_LABELS[kind]} · ${group.tracks[kind]}`,
+          options: group.models
+            .filter((entry) => sources.includes(entry.model))
+            .map((entry) => ({ value: this.optionValue(kind, entry.model), name: entry.short })),
+        }));
+        const files = sources.flatMap((source) => {
+          const file = parseFileSource(source);
+          return file ? [{ value: this.optionValue(kind, source), name: file.name }] : [];
+        });
+        const groups = [...models, { label: `${KIND_LABELS[kind]} · uploaded`, options: files }];
+        return { kind, groups: groups.filter(({ options }) => options.length > 0) };
       });
-    },
-    groups(): SeparationModelGroup[] {
-      return SEPARATION_MODEL_GROUPS.map((group) => ({
-        ...group,
-        models: group.models.filter((entry) => this.sources.includes(entry.model)),
-      })).filter((group) => group.models.length > 0);
     },
     // A value with no option behind it, such as a track that was discarded, shows the first option.
     selected(): string | undefined {
-      const options: string[] = this.includeFull ? ["full", ...this.sources] : this.sources;
+      const options: string[] = [
+        ...(this.includeAuto ? ["auto"] : []),
+        ...(this.includeFull ? ["full"] : []),
+        ...this.kinds.flatMap((kind) =>
+          this.sourcesOf(kind).map((source) => this.optionValue(kind, source)),
+        ),
+      ];
       return this.modelValue && options.includes(this.modelValue) ? this.modelValue : options[0];
+    },
+  },
+  methods: {
+    sourcesOf(kind: TrackKind): TrackSource[] {
+      return kind === "vocals" ? this.mediaStore.vocalSources : this.mediaStore.backingSources;
+    },
+    optionValue(kind: TrackKind, source: TrackSource): StemChoice {
+      return this.kinds.length > 1 ? stemChoice(kind, source) : source;
     },
   },
 });

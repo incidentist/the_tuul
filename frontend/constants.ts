@@ -69,6 +69,13 @@ export const GAP_MAX_LEAD = 0.2;
 // The whole level match raises the backing track, so the video keeps the original's level.
 export const DEFAULT_GAP_LEVEL_BALANCE = 1;
 
+// In LUFS.
+export const DEFAULT_LOUDNESS_TARGET = -14;
+export const LOUDNESS_TARGET_RANGE = { min: -30, max: -6 };
+// In dB.
+export const DEFAULT_MAX_LIMITING = 6;
+export const MAX_LIMITING_RANGE = { min: 0, max: 20 };
+
 // A button that turns into Cancel under the pointer that just clicked it ignores clicks this long,
 // so a double click doesn't call off what it started.
 export const CANCEL_ARMING_DELAY_MS = 600;

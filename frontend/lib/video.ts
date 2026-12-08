@@ -3,8 +3,11 @@ import { FFmpeg } from "@ffmpeg/ffmpeg";
 import { fetchFile, toBlobURL } from "@ffmpeg/util";
 
 import { BackgroundFit, KaraokeOptions, RESOLUTIONS, RenderQuality } from "@/lib/timing";
+import { NO_DELAY, TimeMap } from "@/lib/scene";
 import { BackgroundKind, backgroundExtension, backgroundKind } from "@/lib/background";
 import { audioDuration } from "@/lib/trackLength";
+import { PictureCodec, pictureFormat } from "@/lib/compositor/exportFrames";
+import { CompositorScene, renderPicture } from "@/lib/compositor/videoExport";
 import { HintTone, hintToneWav } from "@/lib/hintTone";
 import jszip from "jszip";
 
@@ -34,6 +37,8 @@ interface EncodedTrack {
 }
 
 const RENDERED_VIDEO_FILE = "karaoke.mp4";
+// The compositor's video, without sound.
+const PICTURE_FILE = "picture.mp4";
 const MKV_FILE = "karaoke.mkv";
 const TITLE_FRAME_FILE = "title.png";
 const BACKING_TRACK_TITLE = "Backing track";
@@ -78,6 +83,8 @@ const FILTER_THREADS = ["-filter_complex_threads", "1"];
 // Against the default medium, this renders about 3.5 times faster in the browser,
 // with files of the same size and nearly the same quality.
 const VIDEO_ENCODER = ["-c:v", "libx264", "-preset", "veryfast"];
+// At FFmpeg's default of 128k, the encoding pushes limited peaks past full scale.
+const MAIN_AUDIO_BITRATE = ["-b:a", "256k"];
 // A slower preset barely improves on veryfast at the same CRF, so only the CRF changes.
 const QUALITY_CRF: Record<RenderQuality, number> = { standard: 23, high: 18 };
 
@@ -197,6 +204,58 @@ function backgroundSource(
   };
 }
 
+/**
+ * Get the filters for the main audio track:
+ * the delayed song, mixed with the hint tone if there is one.
+ */
+function audioFilters(audioDelayMs: number, hintTone: boolean): string[] {
+  const delaySong = `[1:a]adelay=delays=${audioDelayMs}:all=1`;
+  return hintTone
+    ? [`${delaySong}[song]`, "[song][2:a]amix=inputs=2:duration=first:normalize=0[aout]"]
+    : [`${delaySong}[aout]`];
+}
+
+/**
+ * Get the parameters that add the sound to the compositor's video, which isn't encoded again.
+ */
+export function getPictureMuxParams({
+  codec,
+  audioDelayMs,
+  hintTone = false,
+  durationSeconds,
+  metadata,
+}: Pick<FfmpegParamsOptions, "audioDelayMs" | "hintTone" | "durationSeconds" | "metadata"> & {
+  codec: PictureCodec;
+}) {
+  return [
+    "-i",
+    PICTURE_FILE,
+    ...SINGLE_THREAD_DECODE,
+    "-i",
+    "audio.mp4",
+    ...(hintTone ? ["-i", HINT_TONE_FILE] : []),
+    ...FILTER_THREADS,
+    "-filter_complex",
+    audioFilters(audioDelayMs, hintTone).join(";"),
+    "-map",
+    "0:v",
+    "-map",
+    "[aout]",
+    "-t",
+    durationSeconds.toFixed(3),
+    "-y",
+    "-c:v",
+    "copy",
+    // Browsers don't write the color space into VP9, and players would have to guess it.
+    ...(codec === "vp9" ? ["-bsf:v", "vp9_metadata=color_space=bt709:color_range=tv"] : []),
+    ...MAIN_AUDIO_BITRATE,
+    "-threads",
+    "1",
+    ...ffmpegMetadataArgs(metadata),
+    RENDERED_VIDEO_FILE,
+  ];
+}
+
 export function getFfmpegParams({
   background: backgroundInput,
   backgroundFit = "fill",
@@ -220,13 +279,10 @@ export function getFfmpegParams({
     heldSeconds,
     videoOffset,
   });
-  const delaySong = `[1:a]adelay=delays=${audioDelayMs}:all=1`;
   const filterGraph = [
     ...(background.chains ?? []),
     `${background.head ?? "[0:v]"}${[...background.filters, "ass=subtitles.ass:fontsdir=/tmp"].join(",")}[vout]`,
-    ...(hintTone
-      ? [`${delaySong}[song]`, "[song][2:a]amix=inputs=2:duration=first:normalize=0[aout]"]
-      : [`${delaySong}[aout]`]),
+    ...audioFilters(audioDelayMs, hintTone),
   ].join(";");
 
   return [
@@ -248,6 +304,7 @@ export function getFfmpegParams({
     ...VIDEO_ENCODER,
     "-crf",
     String(QUALITY_CRF[quality]),
+    ...MAIN_AUDIO_BITRATE,
     "-threads",
     "3",
     ...ffmpegMetadataArgs(metadata),
@@ -368,6 +425,8 @@ export interface RenderStep {
 // From the encode speeds the WASM core reports.
 const STEP_WEIGHTS = {
   render: 0.85,
+  // This step only exists with the compositor, whose render has no sound.
+  sound: 0.05,
   titleFrame: 0.01,
   alternateTrack: 0.06,
   mux: 0.03,
@@ -405,6 +464,13 @@ export class RenderProgress {
     const reached = Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
     this.report(Math.min(reached / this.mediaSeconds, 1));
   };
+
+  /**
+   * Set the share of the current step that is done, for a step that doesn't run FFmpeg.
+   */
+  update(share: number) {
+    this.report(share);
+  }
 
   end() {
     this.finishedShare += this.currentShare;
@@ -462,13 +528,14 @@ export interface CreateVideoOptions {
   fontMap: Record<string, string>;
   // An image or a video.
   background?: Blob | null;
-  backgroundVideoOffset?: number;
-  audioDelay?: number;
+  timeMap?: TimeMap;
   // Mixed into the main audio track only.
   hintTone?: HintTone | null;
   // When the video shows the title and artist. A PNG of the frame there comes back with the video.
   titleFrameTime?: number | null;
   alternateTracks?: AlternateAudioTracks | null;
+  // Set when the compositor has to draw the video. FFmpeg renders it otherwise.
+  compositor?: CompositorScene | null;
   onProgress?: ProgressCallback;
   signal?: AbortSignal;
 }
@@ -486,11 +553,11 @@ async function createVideo({
   metadata,
   fontMap,
   background = null,
-  backgroundVideoOffset = 0,
-  audioDelay = 0,
+  timeMap = NO_DELAY,
   hintTone = null,
   titleFrameTime = null,
   alternateTracks = null,
+  compositor = null,
   onProgress,
   signal,
 }: CreateVideoOptions): Promise<CreatedVideo> {
@@ -498,6 +565,7 @@ async function createVideo({
   const songFileName = "audio.mp4";
   const isMkv = videoOptions.outputFormat === "mkv";
   const backgroundColor = "0x" + videoOptions.color.background.toString().substring(1);
+  const { songDelay: audioDelay, backgroundOffset: backgroundVideoOffset } = timeMap;
   const audioDelayMs = audioDelay * 1000;
 
   // Create FFmpeg instance and load multithread core
@@ -548,6 +616,7 @@ async function createVideo({
       phrase: `encoding the ${title.toLowerCase()} track`,
       weight: STEP_WEIGHTS.alternateTrack,
     }));
+    const soundStep: RenderStep = { phrase: "adding the sound", weight: STEP_WEIGHTS.sound };
     const muxStep: RenderStep = { phrase: "writing the MKV", weight: STEP_WEIGHTS.mux };
     const titleFrameStep: RenderStep = {
       phrase: "capturing the title frame",
@@ -555,6 +624,7 @@ async function createVideo({
     };
     const plan = [
       renderStep,
+      ...(compositor ? [soundStep] : []),
       ...(titleFrameTime === null ? [] : [titleFrameStep]),
       ...(isMkv ? [...trackSteps, muxStep] : []),
     ];
@@ -570,44 +640,70 @@ async function createVideo({
       await ffmpeg.writeFile(HINT_TONE_FILE, new Uint8Array(hintToneWav(hintTone)));
     }
 
-    // The ass filter indexes fontsdir by the family name inside each file,
-    // so the filename only has to be path-safe and unique, which a family name is not necessarily.
-    for (const [index, [family, source]] of Object.entries(fontMap).entries()) {
-      await ffmpeg.writeFile(
-        `/tmp/${index}-${family.replace(/[^\w.-]+/g, "_")}.ttf`,
-        await fetchFile(source),
-      );
-    }
-    if (!fontMap[videoOptions.font.name]) {
-      console.warn(`No font file available for "${videoOptions.font.name}", falling back`);
-    }
+    const frame = { ...RESOLUTIONS[videoOptions.resolution], frameRate: videoOptions.frameRate };
+    if (compositor) {
+      progress?.begin(renderStep);
+      const picture = await renderPicture({
+        ...compositor,
+        format: pictureFormat(frame, videoOptions.quality),
+        durationSeconds: videoSeconds,
+        fonts: fontMap,
+        backgroundColor: videoOptions.color.background.toString(),
+        backgroundFit: videoOptions.backgroundFit,
+        background,
+        onProgress: (share) => progress?.update(share),
+        signal,
+      });
+      progress?.end();
+      await ffmpeg.writeFile(PICTURE_FILE, picture.video);
+      const params = getPictureMuxParams({
+        codec: picture.codec,
+        audioDelayMs,
+        hintTone: hintTone !== null,
+        durationSeconds: videoSeconds,
+        metadata,
+      });
+      await runFfmpeg(ffmpeg, params, soundStep, progress, signal);
+    } else {
+      // The ass filter indexes fontsdir by the family name inside each file,
+      // so the filename only has to be path-safe and unique, which a family name is not necessarily.
+      for (const [index, [family, source]] of Object.entries(fontMap).entries()) {
+        await ffmpeg.writeFile(
+          `/tmp/${index}-${family.replace(/[^\w.-]+/g, "_")}.ttf`,
+          await fetchFile(source),
+        );
+      }
+      if (!fontMap[videoOptions.font.name]) {
+        console.warn(`No font file available for "${videoOptions.font.name}", falling back`);
+      }
 
-    await ffmpeg.writeFile("subtitles.ass", subtitles);
+      await ffmpeg.writeFile("subtitles.ass", subtitles);
 
-    // ffmpeg picks a demuxer partly by extension.
-    const backgroundInput = background
-      ? {
-          kind: backgroundKind(background),
-          fileName: `background.${backgroundExtension(background)}`,
-        }
-      : null;
-    if (background && backgroundInput) {
-      await ffmpeg.writeFile(backgroundInput.fileName, await fetchFile(background));
+      // ffmpeg picks a demuxer partly by extension.
+      const backgroundInput = background
+        ? {
+            kind: backgroundKind(background),
+            fileName: `background.${backgroundExtension(background)}`,
+          }
+        : null;
+      if (background && backgroundInput) {
+        await ffmpeg.writeFile(backgroundInput.fileName, await fetchFile(background));
+      }
+
+      const ffmpegParams = getFfmpegParams({
+        background: backgroundInput,
+        backgroundFit: videoOptions.backgroundFit,
+        backgroundColor,
+        frame,
+        quality: videoOptions.quality,
+        audioDelayMs,
+        hintTone: hintTone !== null,
+        videoOffset: backgroundVideoOffset,
+        durationSeconds: videoSeconds,
+        metadata,
+      });
+      await runFfmpeg(ffmpeg, ffmpegParams, renderStep, progress, signal);
     }
-
-    const ffmpegParams = getFfmpegParams({
-      background: backgroundInput,
-      backgroundFit: videoOptions.backgroundFit,
-      backgroundColor,
-      frame: { ...RESOLUTIONS[videoOptions.resolution], frameRate: videoOptions.frameRate },
-      quality: videoOptions.quality,
-      audioDelayMs,
-      hintTone: hintTone !== null,
-      videoOffset: backgroundVideoOffset,
-      durationSeconds: videoSeconds,
-      metadata,
-    });
-    await runFfmpeg(ffmpeg, ffmpegParams, renderStep, progress, signal);
 
     let titleFrame: Uint8Array | null = null;
     if (titleFrameTime !== null) {

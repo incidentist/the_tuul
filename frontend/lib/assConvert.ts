@@ -9,7 +9,7 @@
 import yaml from "js-yaml";
 import { SUBTITLE_CANVAS, TITLE_SCREEN_DURATION, appName } from "@/constants";
 import { AssDocument, AssEvent, AssStyle, parseAss, parseKaraoke } from "./ass";
-import { fitOwnRender, FitVoice, shadowOffset } from "./assFit";
+import { fitOwnRender, FitVoice, isTitleSeparator, shadowOffset } from "./assFit";
 import { joinRows } from "./assRows";
 import { ImportedSyllable, importedTimings, lineMarkup, voiceNames } from "./importedLyrics";
 import { fontLeftOut, MARKUP_REMOVED, Warnings } from "./importWarnings";
@@ -18,6 +18,7 @@ import { PROJECT_SETTINGS_KEY } from "./timing";
 import { TimedSegment } from "./timedSegments";
 import { DEFAULT_VOICE_ID, VoiceId } from "./voices";
 import { deserializeVoiceStyle } from "./voiceStyle";
+import { EFFECTS } from "./effects/registry";
 
 // A pause in the singing this long, in centiseconds, starts a new screen.
 const SCREEN_BREAK_GAP = 300;
@@ -68,6 +69,15 @@ interface Song {
 }
 
 type Mapping = Record<string, unknown>;
+
+/**
+ * Remove the events that the app's effects drew, which are named after the effects' ids.
+ * The project settings restore the effects themselves.
+ */
+function withoutEffectEvents(document: AssDocument): AssDocument {
+  const ids = new Set(EFFECTS.map((effect) => effect.id));
+  return { ...document, events: document.events.filter((event) => !ids.has(event.name.trim())) };
+}
 
 /**
  * The app's own files carry its Audio Delay field. Older ones only carry its name.
@@ -363,12 +373,13 @@ function playResY(info: Record<string, string>): number {
 
 /**
  * The style of the lyrics, of each voice that differs from the first,
- * and of the title when `titleStyle` is given.
+ * and of the title and artist when `titleStyle` and `artistStyle` are given.
  */
 function styleSettings(
   document: AssDocument,
   voiceStyles: [VoiceId, AssStyle | undefined][],
   titleStyle: AssStyle | undefined,
+  artistStyle: AssStyle | undefined,
   fonts: string[],
   warnings: Warnings,
 ): { videoOptions: Record<string, unknown>; voiceStyles: Record<VoiceId, unknown> } {
@@ -398,7 +409,7 @@ function styleSettings(
     },
     outlineWidth: outlineWidth(base),
   };
-  const overrideOf = (style: AssStyle): Record<string, unknown> => {
+  const overrideOf = (style: AssStyle, base: AssStyle): Record<string, unknown> => {
     const override: Record<string, unknown> = {};
     const name = style.fontName !== base.fontName ? fontName(style) : undefined;
     if (name) override.fontName = name;
@@ -413,13 +424,14 @@ function styleSettings(
     return override;
   };
   if (titleStyle) {
-    videoOptions.titleStyle = overrideOf(titleStyle);
+    videoOptions.titleStyle = overrideOf(titleStyle, base);
+    if (artistStyle) videoOptions.artistStyle = overrideOf(artistStyle, titleStyle);
   }
 
   const overrides: Record<VoiceId, Record<string, unknown>> = {};
   for (const [voice, style] of voiceStyles) {
     if (!style || style === base) continue;
-    const override = overrideOf(style);
+    const override = overrideOf(style, base);
     if (Object.keys(override).length > 0) overrides[voice] = override;
   }
   return { videoOptions, voiceStyles: overrides };
@@ -430,7 +442,7 @@ function styleSettings(
  * line up with the lyrics it produced.
  */
 export function assToProjectFiles(text: string, options: { fonts: string[] }): AssImport {
-  const parsed = parseAss(text);
+  const parsed = withoutEffectEvents(parseAss(text));
   const warnings = new Warnings();
   const own = isOwnFile(parsed);
   // The app writes each row of a line too wide for the screen as an event of its own.
@@ -442,9 +454,15 @@ export function assToProjectFiles(text: string, options: { fonts: string[] }): A
     warnings.add(RENDERED_EFFECTS);
   }
   let song: Song = {};
+  if (own) {
+    events = events.filter((event) => !isTitleSeparator(event));
+  }
   const title = own ? titleScreen(events) : null;
-  const titleEvent = title ? events[0] : undefined;
-  const titleStyle = document.styles.find((style) => style.name === titleEvent?.style);
+  const [titleEvent, artistEvent] = title ? events : [];
+  const styleOf = (event: AssEvent | undefined) =>
+    document.styles.find((style) => style.name === event?.style);
+  const titleStyle = styleOf(titleEvent);
+  const artistStyle = styleOf(artistEvent);
   if (title) {
     song = title;
     events = events.slice(2);
@@ -516,16 +534,21 @@ export function assToProjectFiles(text: string, options: { fonts: string[] }): A
     document,
     voiceStyles,
     titleStyle,
+    artistStyle,
     options.fonts,
     warnings,
   );
-  if (titleEvent && videoOptions.titleStyle) {
-    const [x, y] = shadowOffset(titleEvent) ?? [0, 0];
-    const [lyricsX, lyricsY] = events.map(shadowOffset).find(Boolean) ?? [0, 0];
-    const override = videoOptions.titleStyle as Mapping;
-    if (x !== lyricsX) override.shadowX = x;
-    if (y !== lyricsY) override.shadowY = y;
-  }
+  const lyricsShadow = events.map(shadowOffset).find(Boolean) ?? [0, 0];
+  const shadowOf = (event: AssEvent | undefined, inherited: number[]) =>
+    event ? (shadowOffset(event) ?? [0, 0]) : inherited;
+  const titleShadow = shadowOf(titleEvent, lyricsShadow);
+  const overrideShadow = (override: unknown, [x, y]: number[], [baseX, baseY]: number[]) => {
+    if (!override) return;
+    if (x !== baseX) (override as Mapping).shadowX = x;
+    if (y !== baseY) (override as Mapping).shadowY = y;
+  };
+  overrideShadow(videoOptions.titleStyle, titleShadow, lyricsShadow);
+  overrideShadow(videoOptions.artistStyle, shadowOf(artistEvent, titleShadow), titleShadow);
 
   if (own) {
     const voices = voiceStyles.map(([voice, style]): FitVoice => {
@@ -538,11 +561,12 @@ export function assToProjectFiles(text: string, options: { fonts: string[] }): A
       return { voice, style, segments: timings[voice], events };
     });
     const duration = typeof outsideSong.duration === "number" ? outsideSong.duration : undefined;
+    const styleOption = (override: unknown) =>
+      override ? deserializeVoiceStyle(override as Mapping) : undefined;
     const fit = fitOwnRender(document, voices, {
       song: title,
-      titleStyle: videoOptions.titleStyle
-        ? deserializeVoiceStyle(videoOptions.titleStyle as Record<string, unknown>)
-        : undefined,
+      titleStyle: styleOption(videoOptions.titleStyle),
+      artistStyle: styleOption(videoOptions.artistStyle),
       delay,
       duration,
       hints,

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import yaml from "js-yaml";
 import BuefyColor from "buefy/src/utils/color";
 import {
@@ -17,12 +17,22 @@ import { parseSettingsYaml } from "./settingsFile";
 import {
   createMultiVoiceAssFile,
   DEFAULT_KARAOKE_OPTIONS,
+  HighlightMode,
   KaraokeOptions,
   VerticalAlignment,
 } from "./timing";
 import { FontLibrary } from "./textWidth";
 import { parseLyrics } from "./timing";
 import { TimedSegment } from "./timedSegments";
+import { createLayoutProbe } from "./effects/layoutProbe";
+import { effectEvents, withEffectEvents } from "./effects/pipeline";
+import { activeEffects } from "./effects/settings";
+
+vi.mock("./effects/registry", async () => {
+  const { default: ball } = await import("../../plugins/bouncing-ball");
+  const { default: pulse } = await import("../../plugins/vocal-pulse");
+  return { EFFECTS: [ball, pulse] };
+});
 
 const FONTS = ["Arial Narrow", "Georgia"];
 const SONG_DURATION = 60;
@@ -130,6 +140,68 @@ describe("assToProjectFiles on the app's own files", () => {
     expect(titleStyle?.primary?.toString()).toBe("#112233");
     expect([titleStyle?.shadowX, titleStyle?.shadowY]).toEqual([1, undefined]);
     expect(rerender(imported)).toBe(text);
+  });
+
+  it("reads the artist's own style back, relative to the title's", () => {
+    const options = {
+      ...DEFAULT_KARAOKE_OPTIONS,
+      titleStyle: { fontName: "Georgia", fontSize: 40, shadowX: 1 },
+      artistStyle: {
+        fontName: "Arial Narrow",
+        fontSize: 24,
+        primary: BuefyColor.parse("#112233"),
+        shadowY: 2,
+      },
+    };
+    const text = render([{ voice: "Voice 1", segments }], options);
+    const imported = assToProjectFiles(text, { fonts: FONTS });
+    const { titleStyle, artistStyle } = parseSettingsYaml(imported.settings).videoOptions;
+
+    expect(imported.warnings).toEqual([]);
+    expect(titleStyle).toMatchObject({ fontName: "Georgia", fontSize: 40, shadowX: 1 });
+    expect(artistStyle).toMatchObject({ fontName: "Arial Narrow", fontSize: 24, shadowY: 2 });
+    expect(artistStyle?.primary?.toString()).toBe("#112233");
+    expect(artistStyle).not.toHaveProperty("shadowX");
+    expect(rerender(imported)).toBe(text);
+  });
+
+  it("reads an artist drawn like the title as having no style of its own", () => {
+    const options = { ...DEFAULT_KARAOKE_OPTIONS, titleStyle: { fontSize: 30, shadowX: 1 } };
+    const imported = roundTrip([{ voice: "Voice 1", segments }], options);
+
+    expect(parseSettingsYaml(imported.settings).videoOptions.artistStyle).toEqual({});
+  });
+
+  it("reads the title separator back", () => {
+    const options = {
+      ...DEFAULT_KARAOKE_OPTIONS,
+      titleSeparatorThickness: 2.5,
+      titleStyle: { fontSize: 30, shadowX: 1 },
+    };
+    const text = render([{ voice: "Voice 1", segments }], options);
+    const imported = assToProjectFiles(text, { fonts: FONTS });
+    const settings = parseSettingsYaml(imported.settings);
+
+    expect(imported.warnings).toEqual([]);
+    expect(imported.timings).toEqual({ "Voice 1": segments });
+    expect(settings.song).toMatchObject({ title: "Pale Moon", artist: "The Placeholders" });
+    expect(settings.videoOptions).toMatchObject({ titleSeparatorThickness: 2.5, shadowX: 0 });
+    expect(rerender(imported)).toBe(text);
+  });
+
+  it("reads a title screen without a separator over a hint that says otherwise", () => {
+    const settings = yaml.dump({ videoOptions: { titleSeparatorThickness: 2 } }, { flowLevel: 0 });
+    const text = createMultiVoiceAssFile(
+      [{ voice: "Voice 1", segments, options: DEFAULT_KARAOKE_OPTIONS }],
+      SONG_DURATION,
+      "Pale Moon",
+      "The Placeholders",
+      new FontLibrary(),
+      settings.trim(),
+    );
+    const { videoOptions } = parseSettingsYaml(assToProjectFiles(text, { fonts: FONTS }).settings);
+
+    expect(videoOptions.titleSeparatorThickness).toBe(0);
   });
 
   it("keeps the timings of a blank title screen in the song's time", () => {
@@ -345,9 +417,95 @@ describe("assToProjectFiles on the app's own files", () => {
       expect(rerender(hinted)).toBe(text);
     });
 
+    it("with effects, whose events are dropped", () => {
+      const stack = [
+        {
+          id: "bouncing-ball",
+          version: "1.0.0",
+          enabled: true,
+          options: { landOn: "word", radius: 4.5, maxHeight: 10, fill: "#ffcc00" },
+        },
+      ];
+      const plain = withSettings(
+        yaml.dump({ videoOptions: { visualEffects: stack } }, { flowLevel: 0, lineWidth: -1 }),
+      );
+      const tracks = [{ voice: "Voice 1", segments, options: DEFAULT_KARAOKE_OPTIONS }];
+      const document = createLayoutProbe(tracks, SONG_DURATION, "Pale Moon", "The Placeholders")!;
+      const boxes = document.syllables.map((_, i) => ({
+        x0: 100 + 60 * i,
+        y0: 300,
+        x1: 150 + 60 * i,
+        y1: 330,
+      }));
+      const probe = {
+        boxes,
+        renders: 1,
+        milliseconds: 0,
+        mismatchedPixels: 0,
+        inkedPixels: 0,
+        drift: 0,
+      };
+      const probed = { document, fonts: {}, probe };
+      const { overlay } = effectEvents(probed, activeEffects(stack));
+      // An underlay comes before the lyrics, on their layer.
+      const pulse = [{ id: "vocal-pulse", version: "1.0.0", enabled: true, options: {} }];
+      const { underlay } = effectEvents(probed, activeEffects(pulse));
+      expect(overlay.length).toBeGreaterThan(0);
+      expect(underlay.length).toBeGreaterThan(0);
+
+      const events = { underlay, overlay };
+      const imported = assToProjectFiles(withEffectEvents(plain, events), { fonts: FONTS });
+      expect(imported).toEqual(assToProjectFiles(plain, { fonts: FONTS }));
+      expect(imported.warnings).toEqual([]);
+      expect(parseSettingsYaml(imported.settings).videoOptions.visualEffects).toEqual(stack);
+    });
+
     it("and warns when they can't be read", () => {
       const imported = assToProjectFiles(withSettings("{unclosed"), { fonts: FONTS });
       expect(imported.warnings).toEqual([PROJECT_SETTINGS_UNREADABLE]);
+    });
+  });
+
+  describe("reads the highlight mode back", () => {
+    const dialogues = (text: string) =>
+      text.split("\n").filter((row) => row.startsWith("Dialogue:"));
+
+    it.each(["instant", "word-instant", "none"] as HighlightMode[])(
+      "from the tags, for %s",
+      (mode) => {
+        const text = render([{ voice: "Voice 1", segments }], {
+          ...DEFAULT_KARAOKE_OPTIONS,
+          highlightMode: mode,
+        });
+        const imported = assToProjectFiles(text, { fonts: FONTS });
+
+        expect(imported.warnings).toEqual([]);
+        expect(imported.timings).toEqual({ "Voice 1": segments });
+        expect(parseSettingsYaml(imported.settings).videoOptions.highlightMode).toBe(mode);
+        expect(rerender(imported)).toBe(text);
+      },
+    );
+
+    it("and a sweep by word from the hint, with each word still starting and ending on time", () => {
+      const options = { ...DEFAULT_KARAOKE_OPTIONS, highlightMode: "word-sweep" as const };
+      const text = createMultiVoiceAssFile(
+        [{ voice: "Voice 1", segments, options }],
+        SONG_DURATION,
+        "Pale Moon",
+        "The Placeholders",
+        new FontLibrary(),
+        "{videoOptions: {highlightMode: word-sweep}}",
+      );
+      const imported = assToProjectFiles(text, { fonts: FONTS });
+      const [hel, lo, moon] = imported.timings["Voice 1"];
+
+      expect(imported.warnings).toEqual([]);
+      expect(imported.lyrics).toBe("Hel/lo_moon\nBright_night\n\nAfter_the_break");
+      expect(parseSettingsYaml(imported.settings).videoOptions.highlightMode).toBe("word-sweep");
+      expect([hel.start, moon.start]).toEqual([10, 11]);
+      expect(lo.start).toBeGreaterThan(10);
+      expect(lo.start).toBeLessThan(11);
+      expect(dialogues(rerender(imported))).toEqual(dialogues(text));
     });
   });
 

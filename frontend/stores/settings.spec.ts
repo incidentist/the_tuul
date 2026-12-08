@@ -234,6 +234,7 @@ describe("Settings Store", () => {
 
     options.color.outline = Color.parse("#ff0000");
     options.titleStyle = { outline: Color.parse("#00ff00"), shadow: Color.parse("#0000ff") };
+    options.artistStyle = { outline: Color.parse("#00ffff"), shadow: Color.parse("#ff00ff") };
     settingsStore.setVoiceStyles({ Anna: { outlineWidth: 2, outline: Color.parse("#ffff00") } });
     options.outlineWidth = 0;
     options.shadowX = 0;
@@ -241,6 +242,7 @@ describe("Settings Store", () => {
     expect(options.color.outline).toBeNull();
     expect(options.color.shadow).toBeNull();
     expect(options.titleStyle).toEqual({});
+    expect(options.artistStyle).toEqual({});
     expect(settingsStore.voiceStyles.Anna.outline?.toString()).toBe("#ffff00");
 
     options.outlineWidth = 1;
@@ -475,14 +477,17 @@ describe("Settings Store", () => {
       expect(store.renderOptions.font.name).toBe("Noto Sans Bold");
     });
 
-    test("the title and the voices fall back to the default font too", () => {
+    test("the title, the artist and the voices fall back to the default font too", () => {
       const store = useSettingsStore();
       store.setTitleStyleField("fontName", "Missing Title Font");
+      store.setArtistStyleField("fontName", "Missing Artist Font");
       store.setVoiceStyleField("Anna", "fontName", "Missing Voice Font");
       store.setVoiceStyleField("Ben", "fontName", "Impact");
 
       expect(store.renderOptions.titleStyle.fontName).toBe("Trebuchet MS");
       expect(store.videoOptions.titleStyle.fontName).toBe("Missing Title Font");
+      expect(store.renderOptions.artistStyle.fontName).toBe("Trebuchet MS");
+      expect(store.videoOptions.artistStyle.fontName).toBe("Missing Artist Font");
       expect(store.renderVoiceStyle("Anna")?.fontName).toBe("Trebuchet MS");
       expect(store.renderVoiceStyle("Ben")?.fontName).toBe("Impact");
       expect(store.getVoiceStyle("Anna")?.fontName).toBe("Missing Voice Font");
@@ -515,6 +520,7 @@ describe("Settings Store", () => {
       store.videoOptions.lineSpacing = 2;
       store.videoOptions.topMargin = 1;
       store.setTitleStyleField("fontName", "Impact");
+      store.setArtistStyleField("fontName", "Impact");
       store.setVoiceStyleField("Anna", "outlineWidth", 2);
       store.videoOptions.countInMode = "none";
 
@@ -529,6 +535,7 @@ describe("Settings Store", () => {
       expect(store.videoOptions.topMargin).toBe(DEFAULT_TOP_MARGIN);
       expect(store.videoOptions.titleStyle.fontName).toBeUndefined();
       expect(store.videoOptions.titleStyle.fontSize).toBe(45);
+      expect(store.videoOptions.artistStyle).toEqual({});
       expect(store.voiceStyles).toEqual({});
       // Other settings and the library stay.
       expect(store.videoOptions.countInMode).toBe("none");

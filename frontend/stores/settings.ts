@@ -4,9 +4,12 @@ import {
   BackgroundFit,
   CountInMode,
   DEFAULT_FRAME_RATE,
+  DEFAULT_HIGHLIGHT_MODE,
   DEFAULT_RENDER_QUALITY,
   DEFAULT_RESOLUTION,
   FrameRate,
+  HighlightMode,
+  KaraokeOptions,
   OutputFormat,
   RenderQuality,
   Resolution,
@@ -41,6 +44,7 @@ import {
 import { FontFaceInfo, FontMetrics, readFont } from "@/lib/fontFile";
 import { BUNDLED_FONTS, BUNDLED_METRICS, GlyphCoverage } from "@/lib/fonts";
 import { FontLibrary } from "@/lib/textWidth";
+import { EffectSetting, readEffectStack } from "@/lib/effects/settings";
 import {
   serializeSettingsYaml,
   serializeSubtitleSettings,
@@ -61,6 +65,8 @@ import {
   DEFAULT_GAP_MIN_LENGTH,
   DEFAULT_GAP_FADE,
   DEFAULT_GAP_LEVEL_BALANCE,
+  DEFAULT_LOUDNESS_TARGET,
+  DEFAULT_MAX_LIMITING,
   TITLE_SCREEN_DURATION,
 } from "@/constants";
 
@@ -177,8 +183,12 @@ export type VideoSettings = {
   addTitleScreen: boolean;
   titleScreenDuration: number;
   showTitle: boolean;
+  // Zero turns the separator off.
+  titleSeparatorThickness: number;
   // The fields left out take the lyrics' own.
   titleStyle: VoiceStyleOverride;
+  // The fields left out take the title's own.
+  artistStyle: VoiceStyleOverride;
   countInMode: CountInMode;
   countInText: string;
   dynamicCountIns: boolean;
@@ -186,6 +196,7 @@ export type VideoSettings = {
   countInDuration: number;
   instrumentalThreshold: number;
   addStaggeredLines: boolean;
+  highlightMode: HighlightMode;
   useStoredDisplayPeriods: boolean;
   // Play the original song instead of the backing track between sung parts.
   restoreGaps: boolean;
@@ -197,6 +208,13 @@ export type VideoSettings = {
   // the original by the whole gain, to 1, which raises the backing track by it.
   gapLevelBalance: number;
   restorePausesInLines: boolean;
+  // When this is on, a quiet track is raised towards the target loudness.
+  // A louder one is left as it is.
+  raiseLoudness: boolean;
+  // In LUFS.
+  loudnessTarget: number;
+  // How far the limiter may turn a peak down to make room for the gain, in dB.
+  maxLimiting: number;
   useBackground: boolean;
   backgroundFit: BackgroundFit;
   outputFormat: OutputFormat;
@@ -224,12 +242,15 @@ export type VideoSettings = {
     // Null while both shadow offsets are zero.
     shadow: Color | null;
   };
+  // The visual effects, in the order they are applied.
+  visualEffects: EffectSetting[];
 };
 
 // Define StoredSettings by overriding the color fields in VideoSettings
-type StoredSettings = Omit<VideoSettings, "color" | "titleStyle"> & {
+type StoredSettings = Omit<VideoSettings, "color" | "titleStyle" | "artistStyle"> & {
   color: Record<keyof VideoSettings["color"], string | null>;
   titleStyle?: Record<string, unknown>;
+  artistStyle?: Record<string, unknown>;
 };
 
 const DEFAULT_SECONDARY_COLOR = Color.parse("#FFFFFF");
@@ -239,7 +260,9 @@ const DEFAULT_SETTINGS: VideoSettings = {
   addTitleScreen: true,
   titleScreenDuration: TITLE_SCREEN_DURATION,
   showTitle: true,
+  titleSeparatorThickness: 0,
   titleStyle: { fontSize: 45, outline: DEFAULT_SECONDARY_COLOR, outlineWidth: 1 },
+  artistStyle: {},
   countInMode: DEFAULT_COUNT_IN_MODE,
   countInText: DEFAULT_COUNT_IN_TEXT,
   dynamicCountIns: DEFAULT_DYNAMIC_COUNT_INS,
@@ -247,6 +270,7 @@ const DEFAULT_SETTINGS: VideoSettings = {
   countInDuration: DEFAULT_COUNT_IN_DURATION,
   instrumentalThreshold: DEFAULT_INSTRUMENTAL_THRESHOLD,
   addStaggeredLines: true,
+  highlightMode: DEFAULT_HIGHLIGHT_MODE,
   useStoredDisplayPeriods: true,
   restoreGaps: false,
   gapPreRoll: DEFAULT_GAP_PRE_ROLL,
@@ -255,6 +279,9 @@ const DEFAULT_SETTINGS: VideoSettings = {
   gapFade: DEFAULT_GAP_FADE,
   gapLevelBalance: DEFAULT_GAP_LEVEL_BALANCE,
   restorePausesInLines: false,
+  raiseLoudness: false,
+  loudnessTarget: DEFAULT_LOUDNESS_TARGET,
+  maxLimiting: DEFAULT_MAX_LIMITING,
   useBackground: false,
   backgroundFit: "fill",
   outputFormat: "mp4",
@@ -281,6 +308,7 @@ const DEFAULT_SETTINGS: VideoSettings = {
     outline: Color.parse("#000000"),
     shadow: null,
   },
+  visualEffects: [],
 };
 
 // The settings of the Fonts and Colors card, which Start Over puts back. Keep in sync with the card.
@@ -294,6 +322,7 @@ const STYLING_SETTINGS = [
   "lineSpacing",
   "topMargin",
   "titleStyle",
+  "artistStyle",
 ] as const;
 
 // The settings Mix mode tunes, which its reset puts back. The Restore Gaps switch is a choice, not
@@ -313,8 +342,10 @@ function defaultSettings(): VideoSettings {
   return {
     ...DEFAULT_SETTINGS,
     titleStyle: { ...DEFAULT_SETTINGS.titleStyle },
+    artistStyle: { ...DEFAULT_SETTINGS.artistStyle },
     font: { ...DEFAULT_SETTINGS.font },
     color: { ...DEFAULT_SETTINGS.color },
+    visualEffects: [...DEFAULT_SETTINGS.visualEffects],
   };
 }
 
@@ -376,11 +407,18 @@ export const useSettingsStore = defineStore("settings", () => {
       else color.outline = null;
       if (shadowDrawn(videoOptions)) color.shadow ??= defaultEffectColor();
       else color.shadow = null;
-      for (const override of [videoOptions.titleStyle, ...Object.values(voiceStyles.value)]) {
-        const resolved = applyVoiceStyle(videoOptions, override);
+      // Returns the options that the override draws with.
+      const dropUndrawnColors = (base: KaraokeOptions, override: VoiceStyleOverride) => {
+        const resolved = applyVoiceStyle(base, override);
         if (!outlineDrawn(resolved)) delete override.outline;
         if (!shadowDrawn(resolved)) delete override.shadow;
+        return resolved;
+      };
+      for (const override of Object.values(voiceStyles.value)) {
+        dropUndrawnColors(videoOptions, override);
       }
+      const title = dropUndrawnColors(videoOptions, videoOptions.titleStyle);
+      dropUndrawnColors(title, videoOptions.artistStyle);
     },
     { deep: true, immediate: true },
   );
@@ -531,15 +569,30 @@ export const useSettingsStore = defineStore("settings", () => {
     videoOptions.titleStyle = {};
   }
 
+  function setArtistStyleField<K extends keyof VoiceStyleOverride>(
+    field: K,
+    value: VoiceStyleOverride[K],
+  ) {
+    videoOptions.artistStyle = { ...videoOptions.artistStyle, [field]: value };
+  }
+
+  function clearArtistStyle() {
+    videoOptions.artistStyle = {};
+  }
+
   /**
-   * The voice's override as the renderer should use it, with its font name resolved.
+   * Get the override as the renderer should use it, with its font name resolved.
    */
-  function renderVoiceStyle(voice: VoiceId): VoiceStyleOverride | undefined {
-    const style = voiceStyles.value[voice];
-    if (style?.fontName === undefined) {
+  function renderStyle(style: VoiceStyleOverride): VoiceStyleOverride {
+    if (style.fontName === undefined) {
       return style;
     }
     return { ...style, fontName: resolveFontName(style.fontName) };
+  }
+
+  function renderVoiceStyle(voice: VoiceId): VoiceStyleOverride | undefined {
+    const style = voiceStyles.value[voice];
+    return style && renderStyle(style);
   }
 
   const settingsSource = computed((): SettingsFileSource => {
@@ -566,17 +619,20 @@ export const useSettingsStore = defineStore("settings", () => {
   // What everything that renders lyrics should use. `videoOptions` keeps a font name that is
   // neither bundled nor uploaded, so that the font comes back once it is uploaded.
   const renderOptions = computed<VideoSettings>(() => {
-    const fontName = resolveFontName(videoOptions.font.name);
-    const titleName = videoOptions.titleStyle.fontName;
-    const titleFontName = titleName === undefined ? undefined : resolveFontName(titleName);
-    if (fontName === videoOptions.font.name && titleFontName === titleName) {
+    const { font, titleStyle, artistStyle } = videoOptions;
+    const resolved = {
+      font: { ...font, name: resolveFontName(font.name) },
+      titleStyle: renderStyle(titleStyle),
+      artistStyle: renderStyle(artistStyle),
+    };
+    if (
+      resolved.font.name === font.name &&
+      resolved.titleStyle.fontName === titleStyle.fontName &&
+      resolved.artistStyle.fontName === artistStyle.fontName
+    ) {
       return videoOptions;
     }
-    return {
-      ...videoOptions,
-      font: { ...videoOptions.font, name: fontName },
-      titleStyle: { ...videoOptions.titleStyle, fontName: titleFontName },
-    };
+    return { ...videoOptions, ...resolved };
   });
 
   const glyphCoverage = computed<GlyphCoverage>(() =>
@@ -661,10 +717,18 @@ export const useSettingsStore = defineStore("settings", () => {
     voiceStyles.value = {};
   }
 
+  /**
+   * Turns every visual effect off and puts its options back to their defaults.
+   * The plugins stay installed.
+   */
+  function resetVisualEffects(): void {
+    videoOptions.visualEffects = defaultSettings().visualEffects;
+  }
+
   // Merge a partial set of options over the current ones, e.g. from a loaded settings.yaml.
   // The nested font and color groups merge field by field, so a file that only mentions one color
   // leaves the others untouched.
-  // The title style is replaced whole, since a field it leaves out takes the lyrics' own.
+  // The title and artist styles are replaced whole, since a field they leave out is inherited.
   function applyVideoOptions(options: Partial<VideoSettings>): void {
     const { font, color, ...rest } = options;
     Object.assign(videoOptions, rest);
@@ -699,6 +763,8 @@ export const useSettingsStore = defineStore("settings", () => {
       const newVideoOptions = {
         ...options,
         titleStyle: deserializeVoiceStyle(options.titleStyle ?? {}),
+        artistStyle: deserializeVoiceStyle(options.artistStyle ?? {}),
+        visualEffects: readEffectStack(options.visualEffects, "visualEffects", []) ?? [],
         color: {
           ...defaultSettings().color,
           ...Object.fromEntries(
@@ -744,6 +810,7 @@ export const useSettingsStore = defineStore("settings", () => {
       const storageOptions = {
         ...videoOptions,
         titleStyle: serializeVoiceStyle(videoOptions.titleStyle),
+        artistStyle: serializeVoiceStyle(videoOptions.artistStyle),
         color: Object.fromEntries(
           Object.entries(videoOptions.color).map(([field, color]) => [
             field,
@@ -791,9 +858,12 @@ export const useSettingsStore = defineStore("settings", () => {
     renderVoiceStyle,
     setTitleStyleField,
     clearTitleStyle,
+    setArtistStyleField,
+    clearArtistStyle,
     glyphCoverage,
     fonts,
     resetStyling,
+    resetVisualEffects,
     setTimingKey,
     resetTimingKeys,
     getVoiceStyle,

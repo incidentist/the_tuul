@@ -29,7 +29,7 @@ function wordLine(text: string, start = 0): LyricsLine {
 function wrapped(lines: LyricsLine[], kind: LyricsScreen["kind"] = "lyrics"): LyricsScreen {
   const screen = new LyricsScreen(lines);
   screen.kind = kind;
-  wrapScreens([screen], options, { ...options, font: { name: "Half", size: 40 } }, fonts);
+  wrapScreens([screen], options, [{ ...options, font: { name: "Half", size: 40 } }], fonts);
   return screen;
 }
 
@@ -90,7 +90,7 @@ describe("wrapScreens", () => {
     below.slot = 3;
     const screen = new LyricsScreen([long, below]);
     screen.slotCount = 5;
-    wrapScreens([screen], options, options, fonts);
+    wrapScreens([screen], options, [], fonts);
     expect([screen.slotOf(0), screen.slotOf(1), screen.slots]).toEqual([1, 4, 6]);
   });
 
@@ -128,14 +128,38 @@ describe("wrapScreens", () => {
     const unread = new FontLibrary({}, { Half: { ...HALF, ink: undefined } });
     // Eleven words take 490 of 505, and the ink may reach 0.47 of the size out on each side.
     const line = wordLine("aaaa ".repeat(11).trim());
-    wrapScreens([new LyricsScreen([line])], options, options, unread);
+    wrapScreens([new LyricsScreen([line])], options, [], unread);
     expect(line.rowCount).toBe(2);
+  });
+
+  test.each([
+    ["a non-breaking space", "\u00a0"],
+    ["a narrow non-breaking space", "\u202f"],
+    ["a figure space", "\u2007"],
+  ])("doesn't break at %s", (_, space) => {
+    // The row breaks between these two words when an ordinary space separates them.
+    const line = new LyricsLine([
+      new LyricSegment(TWELVE_WORDS.replace("dark hill", `dark${space}hill`), 0, 12),
+    ]);
+    wrapped([line]);
+    expect(line.rowCount).toBe(2);
+    expect(rowTexts(line).filter((row) => row.includes(`dark${space}hill`))).toHaveLength(1);
   });
 
   test("measures the title in the title's style", () => {
     const title = new LyricsLine([new LyricSegment("A rather longer title of some length", 0, 2)]);
     wrapped([title], "title");
     expect(title.rowCount).toBe(2);
+  });
+
+  test("measures the artist in the artist's own style", () => {
+    const line = () =>
+      new LyricsLine([new LyricSegment("A rather longer name of some length", 0, 2)]);
+    const screen = new LyricsScreen([line(), line()]);
+    screen.kind = "title";
+    const large = { ...options, font: { name: "Half", size: 40 } };
+    wrapScreens([screen], options, [large, options], fonts);
+    expect(screen.lines.map(({ rowCount }) => rowCount)).toEqual([2, 1]);
   });
 
   test("leaves room for a count-in the line may still get", () => {
@@ -151,7 +175,7 @@ describe("wrapScreens", () => {
     expect(rowBudget(counted)).toBe(491);
     const text = "aaaa ".repeat(11).trim();
     const screen = new LyricsScreen([wordLine(text), wordLine(text, 20)]);
-    wrapScreens([screen], counted, counted, fonts);
+    wrapScreens([screen], counted, [], fonts);
     expect(screen.lines.map((line) => line.rowCount)).toEqual([2, 1]);
   });
 });

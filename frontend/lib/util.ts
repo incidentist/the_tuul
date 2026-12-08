@@ -1,3 +1,5 @@
+import type { SnackbarProgrammatic } from "buefy";
+
 export function readFileAsync(file: File): Promise<string | ArrayBuffer> {
   return new Promise((resolve, reject) => {
     let reader = new FileReader();
@@ -30,6 +32,42 @@ export function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> 
   });
 }
 
+// A broken render logs the same errors on every edit.
+// So each message gets at most one notice, and a message logged soon after a notice gets none.
+const ERROR_NOTICE_INTERVAL_MS = 10_000;
+let errorSnackbar: SnackbarProgrammatic | null = null;
+const noticedErrors = new Set<string>();
+let lastErrorNoticeAt = -Infinity;
+
+/**
+ * Show a notice for the errors logged from now on.
+ */
+export function noticeErrorsWith(snackbar: SnackbarProgrammatic) {
+  errorSnackbar = snackbar;
+}
+
+/**
+ * Tell the user that an error was logged, once per message.
+ */
+function noticeError(message: string) {
+  if (!errorSnackbar || noticedErrors.has(message)) {
+    return;
+  }
+  noticedErrors.add(message);
+  const now = Date.now();
+  if (now - lastErrorNoticeAt < ERROR_NOTICE_INTERVAL_MS) {
+    return;
+  }
+  // The time is set before opening, so an error raised by the notice itself gets no notice.
+  lastErrorNoticeAt = now;
+  errorSnackbar.open({
+    message: "Something went wrong and was logged. The browser console has the details.",
+    type: "is-danger",
+    position: "is-bottom",
+    duration: 8000,
+  });
+}
+
 export function setupErrorHandling() {
   const LOG_ERRORS_TO_SERVER = true;
   const originalConsoleError = console.error;
@@ -47,6 +85,7 @@ export function setupErrorHandling() {
     const errorLocation = stackLines[1]?.match(/\((.*):(\d+):(\d+)\)/) || [];
     const [, filePath, lineNumber, columnNumber] = errorLocation;
     originalConsoleError(err);
+    noticeError(err.message);
 
     // Send the error to the server
     fetch("/log_error", {
@@ -88,5 +127,16 @@ export function setupErrorHandling() {
       originalConsoleError.apply(console, [error]);
     }
   };
+  window.addEventListener("error", (event) => {
+    // Browsers report a ResizeObserver loop as an error, though nothing failed.
+    if (event.message?.startsWith("ResizeObserver loop")) {
+      return;
+    }
+    logError(event.error instanceof Error ? event.error : event.message, null, "uncaught error");
+  });
+  window.addEventListener("unhandledrejection", (event) => {
+    const reason = event.reason instanceof Error ? event.reason : String(event.reason);
+    logError(reason, null, "unhandled rejection");
+  });
   return logError;
 }

@@ -12,12 +12,14 @@ import {
 } from "./importWarnings";
 import { parseLyrics } from "./timing";
 import { TimedSegment, fromLyric } from "./timedSegments";
+import { parseAnnotatedLyrics } from "./voices";
 import {
   TimingsTextError,
   formatTimecode,
   isTimingsText,
+  parseTimingsDraft,
   parseTimingsText,
-  parseVoiceTimingsText,
+  writeTimingsDraft,
   writeTimingsText,
   writeVoiceTimingsText,
 } from "./timingsText";
@@ -103,6 +105,111 @@ describe("parseTimingsText", () => {
     });
   });
 
+  describe("interleaved voices", () => {
+    const v4 = (...rows: string[]) => file("Toul timings 4", ...rows);
+
+    test("give the lines below a voice row to that voice, even when the voice is named again", () => {
+      const { voices, lyricText } = parseTimingsText(
+        v4(
+          'voice "Anna"',
+          "-",
+          '"one"  00:01.00',
+          "-",
+          'voice "Ben"',
+          "-",
+          '"two"  00:02.00',
+          "-",
+          'voice "Anna"',
+          "-",
+          '"three"  00:03.00',
+          "-",
+        ),
+      );
+      expect(voices).toEqual({
+        Anna: [
+          { text: "one\n", start: 1 },
+          { text: "three", start: 3 },
+        ],
+        Ben: [{ text: "two", start: 2 }],
+      });
+      expect(lyricText).toBe("[Anna]\none\n[Ben]\ntwo\n[Anna]\nthree");
+    });
+
+    test("break the page of every voice with a line above the page row, and of no other voice", () => {
+      const { voices, lyricText } = parseTimingsText(
+        v4(
+          'voice "Anna"',
+          "-",
+          '"one"',
+          "-",
+          "page",
+          'voice "Ben"',
+          "-",
+          '"two"',
+          "-",
+          'voice "Anna"',
+          "-",
+          '"three"',
+          "-",
+          'voice "Ben"',
+          "-",
+          '"four"',
+          "-",
+        ),
+      );
+      expect(texts(voices.Anna)).toEqual(["one\n\n", "three"]);
+      expect(texts(voices.Ben)).toEqual(["two\n", "four"]);
+      expect(lyricText).toBe("[Anna]\none\n\n[Ben]\ntwo\n[Anna]\nthree\n[Ben]\nfour");
+    });
+
+    test("count a spacer for its own voice, whatever lines come between", () => {
+      const { voices } = parseTimingsText(
+        v4(
+          'voice "Anna"',
+          "-",
+          '"one"',
+          "-",
+          'voice "Ben"',
+          "-",
+          "-",
+          'voice "Anna"',
+          "-",
+          '"two"',
+          "-",
+          'voice "Ben"',
+          "-",
+          '"three"',
+          "-",
+        ),
+      );
+      expect(voices.Anna).toEqual([{ text: "one\n" }, { text: "two" }]);
+      expect(voices.Ben).toEqual([{ text: "three", spacersBefore: 1 }]);
+    });
+
+    test("keep the textless syllables of a voice that ends before another voice's line", () => {
+      const { voices, lyricText } = parseTimingsText(
+        v4(
+          'voice "Anna"',
+          "-",
+          '"one"  00:01.00',
+          "-",
+          "-",
+          '""  00:02.00',
+          "-",
+          'voice "Ben"',
+          "-",
+          '"two"  00:03.00',
+          "-",
+        ),
+      );
+      expect(voices.Anna).toEqual([
+        { text: "one", start: 1 },
+        { text: "", start: 2 },
+      ]);
+      expect(lyricText).toBe("[Anna]\none\n[Ben]\ntwo");
+    });
+  });
+
   test("reads every form of a syllable row", () => {
     const segments = voice(
       signed(
@@ -171,14 +278,14 @@ describe("parseTimingsText", () => {
 
     test("requires the signature", () => {
       expect(() => parseTimingsText(file("", "-", '"a"', "-"))).toThrow(
-        'Row 2: A timings file starts with "Toul timings 3".',
+        'Row 2: A timings file starts with "Toul timings 4".',
       );
       expect(() => parseTimingsText("")).toThrow("Row 1:");
     });
 
     test("refuses an unknown version", () => {
-      expect(() => parseTimingsText(file("Toul timings 4"))).toThrow(
-        "Row 1: Version 4 of the timings format isn't supported.",
+      expect(() => parseTimingsText(file("Toul timings 5"))).toThrow(
+        "Row 1: Version 5 of the timings format isn't supported.",
       );
     });
 
@@ -192,12 +299,8 @@ describe("parseTimingsText", () => {
       expect(rowOf(signed("-", '"a', "-"))).toBe(3);
     });
 
-    test("refuses a voice with no name, or two sections for one voice", () => {
+    test("refuses a voice with no name", () => {
       expect(() => parseTimingsText(signed('voice ""'))).toThrow("Row 2: A voice needs a name.");
-      expect(() => parseTimingsText(signed('voice "A"', 'voice "B"', 'voice "A"'))).toThrow(
-        'Row 4: The voice "A" already has a section.',
-      );
-      expect(rowOf(signed("-", '"a"', "-", 'voice "Voice 1"'))).toBe(5);
     });
 
     test("refuses a syllable outside a line", () => {
@@ -221,12 +324,6 @@ describe("parseTimingsText", () => {
       );
     });
 
-    test("refuses times that go backwards in one voice's section, naming the row", () => {
-      expect(() =>
-        parseVoiceTimingsText(file("-", '"a "  00:02.00', "-", "-", '"b"  00:01.00', "-")),
-      ).toThrow("Row 5: Timecodes must not go backwards: 00:02.00 is followed by 00:01.00.");
-    });
-
     test("flags a line whose times go backwards in a file, and warns", () => {
       const { voices, warnings } = parseTimingsText(
         signed("-", '"a"  00:05.00', "-", "-", '"b "  00:01.00', '"c"  00:02.00', "-"),
@@ -240,7 +337,7 @@ describe("parseTimingsText", () => {
       expect(warnings).toEqual([TIMES_WENT_BACKWARDS]);
     });
 
-    test("reads only the sections asked for, and warns about the others", () => {
+    test("reads only the voices asked for, and warns about the others", () => {
       const text = signed(
         'voice "Anna"',
         "-",
@@ -538,9 +635,11 @@ describe("writeTimingsText", () => {
       { text: "some/", start: 70.87 },
       { text: "where", start: 71.9, end: 72.39 },
     ];
-    expect(writeTimingsText({ "Voice 1": segments }, ["Voice 1"])).toBe(
+    expect(
+      writeTimingsText({ "Voice 1": segments }, "Been a fol/low\n\nSome/thing some/where"),
+    ).toBe(
       file(
-        "Toul timings 3",
+        "Toul timings 4",
         "",
         'voice "Voice 1"',
         "",
@@ -566,10 +665,10 @@ describe("writeTimingsText", () => {
   });
 
   test("writes an end with no start, and escapes quotes and backslashes", () => {
-    const text = writeTimingsText({ 'A "b"': [{ text: 'x"\\', end: 1 }] }, ['A "b"']);
+    const text = writeTimingsText({ 'A "b"': [{ text: 'x"\\', end: 1 }] }, '[A "b"] x"\\');
     expect(text).toBe(
       file(
-        "Toul timings 3",
+        "Toul timings 4",
         "",
         'voice "A \\"b\\""',
         "",
@@ -584,7 +683,7 @@ describe("writeTimingsText", () => {
 
   const voiceRows = (text: string) => text.split("\n").filter((row) => row.startsWith("voice"));
 
-  test("writes the lyrics' voices in order, and no others", () => {
+  test("writes the lyrics' voices, untimed when a voice has no segments, and no other voices", () => {
     const text = writeTimingsText(
       {
         Old: [{ text: "a", start: 1 }],
@@ -592,17 +691,99 @@ describe("writeTimingsText", () => {
         Gone: [{ text: "c" }],
         Ben: [{ text: "d", start: 2 }],
       },
-      ["Ben", "Anna", "Cleo"],
+      "[Ben] d\n[Anna] b\n[Cleo] e",
     );
-    expect(voiceRows(text)).toEqual(['voice "Ben"', 'voice "Anna"']);
+    expect(voiceRows(text)).toEqual(['voice "Ben"', 'voice "Anna"', 'voice "Cleo"']);
+    expect(text).toContain(file('voice "Cleo"', "", "-", '"e"', "-"));
   });
 
   test("writes every timed voice when there are no lyrics", () => {
     const text = writeTimingsText(
       { "Voice 1": [{ text: "", start: 1 }], Untimed: [{ text: "a" }] },
-      [],
+      "",
     );
     expect(voiceRows(text)).toEqual(['voice "Voice 1"']);
+  });
+
+  test("writes the lines of every voice in the order of the lyrics", () => {
+    const lyrics = "[Anna]\nWhere did\n[Ben]\nDown by\n[Anna+Ben]\nOh\n\n[Anna]\nWait";
+    const text = writeTimingsText(
+      {
+        Anna: [
+          { text: "Where_", start: 12.1 },
+          { text: "did\n", start: 12.4, end: 13 },
+          { text: "Oh\n\n", start: 16.5, end: 17.8 },
+          { text: "Wait", start: 19 },
+        ],
+        Ben: [
+          { text: "Down_", start: 14.5 },
+          { text: "by\n", start: 14.8 },
+          { text: "Oh", start: 16.55, end: 17.85 },
+        ],
+      },
+      lyrics,
+    );
+    expect(text).toBe(
+      file(
+        "Toul timings 4",
+        "",
+        'voice "Anna"',
+        "",
+        "page",
+        "",
+        "-",
+        '"Where "  00:12.10',
+        '"did"     00:12.40  00:13.00',
+        "-",
+        "",
+        'voice "Ben"',
+        "",
+        "-",
+        '"Down "  00:14.50',
+        '"by"     00:14.80',
+        "-",
+        "",
+        'voice "Anna"',
+        "",
+        "-",
+        '"Oh"  00:16.50  00:17.80',
+        "-",
+        "",
+        'voice "Ben"',
+        "",
+        "-",
+        '"Oh"  00:16.55  00:17.85',
+        "-",
+        "",
+        'voice "Anna"',
+        "",
+        "page",
+        "",
+        "-",
+        '"Wait"  00:19.00',
+        "-",
+      ),
+    );
+  });
+
+  test("writes a line sung by several voices once per voice, in the order of the voices' first appearance", () => {
+    const text = writeTimingsText(
+      { Anna: [{ text: "ka\n" }, { text: "lo" }], Ben: [{ text: "lo" }] },
+      "[Anna] ka\n[Ben+Anna] lo",
+    );
+    expect(voiceRows(text)).toEqual(['voice "Anna"', 'voice "Ben"']);
+  });
+
+  test("writes a voice out of step with the lyrics on its own, after the other voices", () => {
+    const text = writeTimingsText(
+      {
+        Anna: [{ text: "ka\n" }, { text: "lo" }],
+        Ben: [{ text: "su\n" }, { text: "extra" }],
+      },
+      "[Ben] su\n[Anna] ka\nlo",
+    );
+    expect(voiceRows(text)).toEqual(['voice "Anna"', 'voice "Ben"']);
+    expect(parseTimingsText(text).voices.Ben).toEqual([{ text: "su\n" }, { text: "extra" }]);
   });
 
   test("writes spacers as a header followed directly by its footer", () => {
@@ -646,7 +827,7 @@ describe("writeTimingsText", () => {
           { text: "", start: 2 },
         ],
       },
-      ["Voice 1"],
+      "a",
     );
     expect(text).toContain(file("-", '"a"  00:01.00', '""   00:02.00', "-"));
   });
@@ -662,7 +843,9 @@ describe("writeTimingsText", () => {
       { text: "so /", start: 3.7 },
       { text: "qux\n", start: 4 },
     ];
-    const { voices } = parseTimingsText(writeTimingsText({ "Voice 1": legacy }, ["Voice 1"]));
+    const { voices } = parseTimingsText(
+      writeTimingsText({ "Voice 1": legacy }, "foo\nbar\n\nbaz\nal/so qux"),
+    );
     expect(voices["Voice 1"]).toEqual([
       { text: "foo\n", start: 1 },
       { text: "bar\n\n", start: 2 },
@@ -693,28 +876,57 @@ describe("round trip", () => {
     ben[1].start = 1;
     const byVoice = { Anna: anna, Ben: ben };
 
-    const { voices, warnings } = parseTimingsText(writeTimingsText(byVoice, ["Anna", "Ben"]));
+    const { voices, warnings } = parseTimingsText(
+      writeTimingsText(byVoice, "[Anna]\nHel/lo world\nsec/ond line\n\nnext page\n[Ben]\nwords"),
+    );
     expect(voices).toEqual(byVoice);
     expect(warnings).toEqual([]);
   });
 
   test("keeps row breaks", () => {
-    const segments = lyricSegments("Lan/terns_drift|home_o/|ver_the\nhill");
+    const lyrics = "Lan/terns_drift|home_o/|ver_the\nhill";
+    const segments = lyricSegments(lyrics);
     segments.forEach((segment, i) => (segment.start = i));
-    const written = writeTimingsText({ "Voice 1": segments }, ["Voice 1"]);
+    const written = writeTimingsText({ "Voice 1": segments }, lyrics);
     expect(written).toContain('"drift "  00:02.00\n|\n"home "');
     expect(parseTimingsText(written).voices["Voice 1"]).toEqual(segments);
   });
 
   test("rounds times to the centisecond", () => {
     const { voices } = parseTimingsText(
-      writeTimingsText({ "Voice 1": [{ text: "a", start: 1.23456, end: 2.005 }] }, ["Voice 1"]),
+      writeTimingsText({ "Voice 1": [{ text: "a", start: 1.23456, end: 2.005 }] }, "a"),
     );
     expect(voices["Voice 1"]).toEqual([{ text: "a", start: 1.23, end: 2.01 }]);
   });
+
+  test("gives back every voice's segments, and gives back lyrics already in the written layout unchanged", () => {
+    const lyrics = [
+      "[Anna]",
+      "/",
+      "Where_did",
+      "[Ben]",
+      "Down_by_the_ri/ver",
+      "[Anna+Ben]",
+      "Oh_oh",
+      "/",
+      "",
+      "[Ben]",
+      "Far|a/|way",
+      "[Anna]",
+      "Wait",
+    ].join("\n");
+    const { lyricTextByVoice } = parseAnnotatedLyrics(lyrics);
+    const byVoice = Object.fromEntries(
+      Object.entries(lyricTextByVoice).map(([voice, text]) => [voice, lyricSegments(text)]),
+    );
+
+    const { voices, lyricText } = parseTimingsText(writeTimingsText(byVoice, lyrics));
+    expect(voices).toEqual(byVoice);
+    expect(lyricText).toBe(lyrics);
+  });
 });
 
-describe("the section of one voice", () => {
+describe("the Edit tab's draft", () => {
   const segments: TimedSegment[] = [
     { text: "Been_", start: 27.99, displayStart: 25.33 },
     { text: "a\n\n", start: 28.37, end: 28.6 },
@@ -735,38 +947,98 @@ describe("the section of one voice", () => {
     "-",
   );
 
-  test("is written without the signature or a voice row", () => {
+  test("has no signature, and no voice row when the default voice is the only voice", () => {
+    expect(writeTimingsDraft({ "Voice 1": segments }, "Been a\n\nroad")).toBe(section);
     expect(writeVoiceTimingsText(segments)).toBe(section);
-    expect(writeVoiceTimingsText([])).toBe("");
+    expect(writeTimingsDraft({}, "")).toBe("");
+  });
+
+  test("names a voice of the lyrics even when the lyrics have no other voice", () => {
+    expect(writeTimingsDraft({ Anna: segments }, "[Anna]\nBeen a\n\nroad")).toBe(
+      'voice "Anna"\n\n' + section,
+    );
   });
 
   test("reads back what it wrote", () => {
-    expect(parseVoiceTimingsText(section)).toEqual({ segments, warnings: [] });
-    expect(parseVoiceTimingsText("")).toEqual({ segments: [], warnings: [] });
+    expect(parseTimingsDraft(section)).toEqual({
+      voices: { "Voice 1": segments },
+      lyricText: "Been_a\n\nroad",
+      warnings: [],
+      voiceRows: { "Voice 1": 3 },
+      backwardErrors: {},
+    });
+    expect(parseTimingsDraft("").voices).toEqual({});
   });
 
   test("spells out the lyrics the lyric parser reads", () => {
     const lyrics = "Be bop_a lu bop\n/\nShe's my ba/by\n\nAnd_here's_screen_two";
     const lyricSegments = parseLyrics(lyrics, true).map(fromLyric);
-    const { segments } = parseVoiceTimingsText(writeVoiceTimingsText(lyricSegments));
-    expect(segments).toEqual(lyricSegments);
+    const { voices } = parseTimingsDraft(writeTimingsDraft({ "Voice 1": lyricSegments }, lyrics));
+    expect(voices["Voice 1"]).toEqual(lyricSegments);
   });
 
-  test("rejects the rows of a whole file, naming them", () => {
-    expect(() => parseVoiceTimingsText(file("Toul timings 1", "-", '"a"', "-"))).toThrow(
-      "Row 1: This row belongs to the whole timings file, not to one voice's section.",
+  test("rejects the signature, naming the signature's row", () => {
+    expect(() => parseTimingsDraft(file("Toul timings 1", "-", '"a"', "-"))).toThrow(
+      "Row 1: This is the first row of timings.txt, which the Edit tab leaves out.",
     );
-    expect(() => parseVoiceTimingsText(file("-", '"a"', "-", 'voice "Anna"'))).toThrow(
-      "Row 4: This row belongs to the whole timings file",
-    );
-    expect(() => parseVoiceTimingsText(file("-", "a", "-"))).toThrow(
-      "Row 2: This row isn't a page, a time, a syllable or a break.",
+    expect(() => parseTimingsDraft(file("-", "a", "-"))).toThrow(
+      "Row 2: This row isn't a voice, a page, a time, a syllable or a break.",
     );
   });
 
   test("returns its warnings", () => {
-    const { warnings } = parseVoiceTimingsText(file("00:05.00", '"a"  00:01.00', "-"));
+    const { warnings } = parseTimingsDraft(file("00:05.00", '"a"  00:01.00', "-"));
     expect(warnings).toEqual([DISPLAY_PERIOD_WIDENED]);
+  });
+
+  test("writes several voices in the order of the lyrics, and returns the row naming each voice", () => {
+    const byVoice: Record<string, TimedSegment[]> = {
+      Anna: [
+        { text: "zo\n", start: 1 },
+        { text: "mi", start: 1.5, end: 2 },
+      ],
+      Ben: [{ text: "ka", start: 3 }],
+    };
+    const draft = file(
+      'voice "Anna"',
+      "",
+      "page",
+      "",
+      "-",
+      '"zo"  00:01.00',
+      "-",
+      "",
+      'voice "Ben"',
+      "",
+      "-",
+      '"ka"  00:03.00',
+      "-",
+      "",
+      'voice "Anna"',
+      "",
+      "-",
+      '"mi"  00:01.50  00:02.00',
+      "-",
+    );
+    const lyrics = "[Anna]\nzo\n[Ben]\nka\n[Anna]\nmi";
+
+    expect(writeTimingsDraft(byVoice, lyrics)).toBe(draft);
+    expect(parseTimingsDraft(draft)).toEqual({
+      voices: byVoice,
+      lyricText: lyrics,
+      warnings: [],
+      voiceRows: { Anna: 1, Ben: 9 },
+      backwardErrors: {},
+    });
+  });
+
+  test("returns the error for the first time that goes backwards in each voice, rather than throwing the error", () => {
+    const { backwardErrors } = parseTimingsDraft(
+      file('voice "Anna"', "-", '"a "  00:02.00', '"b "  00:01.00', '"c"  00:00.50', "-"),
+    );
+    expect(Object.keys(backwardErrors)).toEqual(["Anna"]);
+    expect(backwardErrors.Anna.row).toBe(4);
+    expect(backwardErrors.Anna.message).toContain("Timecodes must not go backwards");
   });
 });
 

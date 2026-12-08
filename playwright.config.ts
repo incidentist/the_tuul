@@ -42,7 +42,11 @@ export default defineConfig({
     },
     {
       name: "firefox",
-      use: { ...devices["Desktop Firefox"] },
+      use: {
+        ...devices["Desktop Firefox"],
+        // Playwright mutes headless Chromium, but not Firefox.
+        launchOptions: { firefoxUserPrefs: { "media.volume_scale": "0.0" } },
+      },
       /* Firefox handles media element sources differently from Chromium
                (e.g. it aborts in-flight fetches of revoked object URLs), so
                run the audio playback specs there too. The rest of the suite

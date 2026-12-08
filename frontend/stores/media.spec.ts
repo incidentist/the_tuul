@@ -223,6 +223,20 @@ describe("Media Store track pairs", () => {
     expect(store.separatedTrack?.backing).toBe(TRACK.backing);
   });
 
+  it("uses the vocals separated with the video's backing track, or else the latest vocals", () => {
+    const store = useMediaStore();
+    store.trackPairs = [PAIR, { source: NO_VOCALS_SEPARATOR_MODEL, ...OTHER }];
+    store.renderTrackSource = BACKING_VOCALS_SEPARATOR_MODEL;
+    expect(store.videoVocals).toBe(TRACK.vocals);
+
+    store.replaceUploadedTrack("backing", null, new File(["my backing"], "backing.wav"));
+    store.renderTrackSource = "file:backing/backing.wav";
+    expect(store.videoVocals).toBe(OTHER.vocals);
+
+    store.trackPairs = null;
+    expect(store.videoVocals).toBeNull();
+  });
+
   it("replaces the tracks a model made before and counts them as the latest", async () => {
     const store = useMediaStore();
     (separateTrack as any)

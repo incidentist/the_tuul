@@ -18,11 +18,15 @@ import {
   VoiceTrack,
 } from "@/lib/timing";
 import { LinePlacement, placeLines } from "@/lib/linePlacements";
+import { overlayPages } from "@/lib/overlayPages";
+import type { OverlayPage } from "@/lib/effects/layoutOverlay";
 import { songOffset, titleFrameTime } from "@/lib/screenSlots";
 import {
+  BackwardTime,
   TimedSegment,
   carryMovedLines,
   clearRetimedFlags,
+  firstBackwardTime,
   fromEvents,
   fromLyric,
   hasDisplayPeriod,
@@ -38,6 +42,8 @@ import { VoiceId, DEFAULT_VOICE_ID, parseAnnotatedLyrics } from "@/lib/voices";
 import { loadJsonFromStorage } from "@/lib/persistence";
 import { writeTimingsText } from "@/lib/timingsText";
 import { PendingSync, SyncResult, withSyncResult } from "@/lib/alignment";
+import { createLayoutProbe, LayoutProbeDocument } from "@/lib/effects/layoutProbe";
+import type { TimeMap } from "@/lib/scene";
 import { GapPlan, planGaps } from "@/lib/gapRestore";
 
 const SEGMENTS_STORAGE_KEY = "timings._segments";
@@ -366,6 +372,18 @@ export const useTimingsStore = defineStore("timings", {
       );
     },
 
+    /**
+     * Find where the times of each voice first go backwards, for the voices where they do.
+     */
+    backwardTimeByVoice(state): Record<VoiceId, BackwardTime> {
+      return Object.fromEntries(
+        Object.entries(state._segmentsByVoice).flatMap(([voice, segments]) => {
+          const backward = firstBackwardTime(segments);
+          return backward ? [[voice, backward]] : [];
+        }),
+      );
+    },
+
     hasAnyTimings(state): boolean {
       return Object.values(state._segmentsByVoice).some(isTimed);
     },
@@ -390,7 +408,7 @@ export const useTimingsStore = defineStore("timings", {
      * The `timings.txt` the Submit tab and the project download write.
      */
     timingsText(state): string {
-      return writeTimingsText(state._segmentsByVoice, useLyricsStore().voices);
+      return writeTimingsText(state._segmentsByVoice, useLyricsStore().lyricText);
     },
 
     /**
@@ -434,6 +452,27 @@ export const useTimingsStore = defineStore("timings", {
         } catch (e) {
           console.error("Failed to create multi-voice subtitles", e);
           return "";
+        }
+      };
+    },
+
+    // Creates the layout probe document for the subtitles from `allVoicesSubtitles`.
+    layoutProbeDocument() {
+      return (): LayoutProbeDocument | null => {
+        const settingsStore = useSettingsStore();
+        const mediaStore = useMediaStore();
+        try {
+          return createLayoutProbe(
+            this.voiceTracks(),
+            mediaStore.songDuration ?? 0,
+            mediaStore.songTitle ?? "",
+            mediaStore.songArtist ?? "",
+            settingsStore.fonts,
+            mediaStore.backgroundVideoOffset,
+          );
+        } catch (e) {
+          console.error("Failed to create the layout probe", e);
+          return null;
         }
       };
     },
@@ -495,6 +534,40 @@ export const useTimingsStore = defineStore("timings", {
         console.error("Failed to compute the audio delay", e);
         return 0;
       }
+    },
+
+    /**
+     * Get every voice's lyrics pages, as the debug overlay of the Submit preview draws them.
+     */
+    layoutPages() {
+      return (): OverlayPage[] => {
+        const mediaStore = useMediaStore();
+        const tracks = this.voiceTracks();
+        if (tracks.length === 0) {
+          return [];
+        }
+        try {
+          return overlayPages(
+            layOutVoices(
+              tracks,
+              mediaStore.songDuration ?? 0,
+              mediaStore.songTitle ?? "",
+              mediaStore.songArtist ?? "",
+              useSettingsStore().fonts,
+            ),
+          );
+        } catch (e) {
+          console.error("Failed to lay out the pages for the overlay", e);
+          return [];
+        }
+      };
+    },
+
+    timeMap(): TimeMap {
+      return {
+        songDelay: this.audioDelay,
+        backgroundOffset: useMediaStore().backgroundVideoOffset,
+      };
     },
 
     /**
@@ -774,6 +847,15 @@ export const useTimingsStore = defineStore("timings", {
         ...this._segmentsByVoice,
         [this.activeVoice]: copySegments(segments),
       };
+      this.normalizeLineBounds();
+      this.commitBaseline();
+    },
+
+    /**
+     * Replace the segments of the given voices, and keep the others.
+     */
+    resetVoiceSegments(byVoice: SegmentsByVoice) {
+      this._segmentsByVoice = { ...this._segmentsByVoice, ...copySegmentsByVoice(byVoice) };
       this.normalizeLineBounds();
       this.commitBaseline();
     },
