@@ -19,6 +19,14 @@ export function appName(): string {
   return meta?.content || "Le Toul";
 }
 
+/**
+ * Where the app's source code lives, from the SOURCE_URL setting the server renders into the page.
+ */
+export function sourceUrl(): string {
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="tuul-source-url"]');
+  return meta?.content || "https://github.com/vctls/le_toul";
+}
+
 export const LYRIC_MARKERS = {
   SEGMENT_START: 1,
   SEGMENT_END: 2,
