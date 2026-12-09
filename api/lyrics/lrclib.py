@@ -19,7 +19,7 @@ logger = structlog.get_logger(__name__)
 
 SITE_URL = "https://lrclib.net"
 # LRCLIB requires clients to give their name, version and a link.
-USER_AGENT = f"LeToul/{settings.APP_VERSION} (https://github.com/vctls/le_toul)"
+USER_AGENT = f"{''.join(settings.APP_NAME.split())}/{settings.APP_VERSION} ({settings.SOURCE_URL})"
 
 # In seconds. A search tries each in turn, and takes the first that has a record.
 TOLERANCES = (2.0, 5.0, 10.0)
