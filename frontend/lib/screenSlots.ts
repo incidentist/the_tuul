@@ -3,10 +3,10 @@ import {
   VerticalAlignment,
   type LyricsLine,
   type LyricsScreen,
-  type ScreenKind,
   type Timestamp,
   type VoiceTrackRender,
 } from "./timing";
+import type { ScreenKind } from "./scene";
 
 // A lyrics line where the video draws it, in subtitle canvas units, and when, in the render's time.
 export interface SlottedLine {
@@ -108,7 +108,11 @@ export function giveWayToStoredPeriods(renders: VoiceTrackRender[]): void {
         (other) => other.fixedStart < slotted.fixedStart && other.fixedEnd > start,
       );
       if (before.length > 0) {
-        line.customDisplayStartTime = Math.max(...before.map((other) => other.fixedEnd));
+        // When times go backwards, a line before this one can end after this one's first syllable.
+        line.customDisplayStartTime = Math.min(
+          Math.max(...before.map((other) => other.fixedEnd)),
+          line.timestamp,
+        );
         line.startMoved = true;
       }
     }
@@ -120,6 +124,27 @@ export function giveWayToStoredPeriods(renders: VoiceTrackRender[]): void {
         line.customDisplayEndTime = Math.min(...after.map((other) => other.fixedStart));
         line.endMoved = true;
       }
+    }
+  }
+}
+
+/**
+ * End the trailing time of each line, after it has been sung, where a later line at its height
+ * appears, so that the later line keeps its lead time.
+ * A stored end stays where it is.
+ */
+export function endTrailingTimesAtLeads(renders: VoiceTrackRender[]): void {
+  const lines = slotLines(renders);
+  for (const slotted of lines.filter(({ endStored }) => !endStored)) {
+    const { line, screen } = slotted;
+    const end = displayEndOf(line, screen);
+    const leads = lines
+      .filter((other) => other !== slotted && sameHeight(slotted, other))
+      .map((other) => displayStartOf(other.line, other.screen))
+      .filter((start) => start >= line.endTimestamp && start < end);
+    if (leads.length > 0) {
+      line.customDisplayEndTime = Math.min(...leads);
+      line.endMoved = true;
     }
   }
 }
@@ -209,10 +234,15 @@ function makeRoomToFadeOut(slotted: SlottedLine, lines: SlottedLine[], songEnd: 
     }))
     .filter((shown) => shown.start < wanted && shown.end > end);
   // A line already shown with this one, or with a stored start, stays where it is.
+  // When times go backwards, the midpoint can come after the other line's first syllable,
+  // and the other line still appears by then.
   const limits = inTheWay.map(({ other, start }) =>
     start < end || other.startStored
       ? start
-      : Math.max(start, (line.endTimestamp + other.line.timestamp) / 2),
+      : Math.max(
+          start,
+          Math.min((line.endTimestamp + other.line.timestamp) / 2, other.line.timestamp),
+        ),
   );
   const newEnd = Math.min(wanted, ...limits);
   if (newEnd <= end) {

@@ -11,6 +11,7 @@ import {
   clampMuteBounds,
   normalizeDisplayPeriods,
   normalizeMuteBounds,
+  firstBackwardTime,
   TimedSegment,
 } from "./timedSegments";
 import { parseLyrics } from "./timing";
@@ -774,7 +775,7 @@ describe("carryMovedLines", () => {
     ]);
   });
 
-  it("flags a line that lands out of time order", () => {
+  it("doesn't move a line whose timing doesn't fit between the lines around its new place", () => {
     const stored = {
       lead: [
         { text: "one\n", start: 1 },
@@ -783,11 +784,21 @@ describe("carryMovedLines", () => {
       choir: [{ text: "four", start: 4 }],
     };
 
-    expect(carryMovedLines(stored, { lead: lyrics("one\nfour\nthree"), choir: [] }).lead).toEqual([
-      { text: "one\n", start: 1 },
-      { text: "four\n", start: 4, review: "moved" },
-      { text: "three", start: 3 },
-    ]);
+    expect(carryMovedLines(stored, { lead: lyrics("one\nfour\nthree"), choir: [] })).toBe(stored);
+  });
+
+  it("doesn't copy the timing of a repeat that the gaining voice already holds", () => {
+    // The lead's segments still hold the "la" that an earlier edit moved to the choir.
+    const stored = {
+      lead: [{ text: "la", start: 8 }],
+      choir: [
+        { text: "hey\n", start: 2 },
+        { text: "ho\n", start: 4 },
+        { text: "la", start: 8 },
+      ],
+    };
+
+    expect(carryMovedLines(stored, { lead: [], choir: lyrics("hey\nla\nho\nla") })).toBe(stored);
   });
 
   it("leaves an untimed line, and a line a voice kept, where they are", () => {
@@ -967,5 +978,43 @@ describe("isSpellingFix", () => {
   it("rejects two edits in any word", () => {
     expect(isSpellingFix("colour", "colors")).toBe(false);
     expect(isSpellingFix("wonderful", "wanderfull")).toBe(false);
+  });
+});
+
+describe("firstBackwardTime", () => {
+  it("finds nothing in times that only go forward or stay put", () => {
+    const segments = [
+      { text: "a", start: 1, end: 2 },
+      { text: "b\n", start: 2 },
+      { text: "c" },
+      { text: "d", start: 3, end: 3 },
+    ];
+
+    expect(firstBackwardTime(segments)).toBeUndefined();
+  });
+
+  it("finds a start before the time of a segment before it, skipping untimed segments", () => {
+    const segments = [
+      { text: "a\n", start: 1, end: 9 },
+      { text: "b" },
+      { text: "c", start: 5 },
+      { text: "d", start: 4 },
+    ];
+
+    expect(firstBackwardTime(segments)).toEqual({
+      index: 2,
+      previousIndex: 0,
+      time: 5,
+      previousTime: 9,
+    });
+  });
+
+  it("finds an end before its own start", () => {
+    expect(firstBackwardTime([{ text: "a", start: 3, end: 2 }])).toEqual({
+      index: 0,
+      previousIndex: 0,
+      time: 2,
+      previousTime: 3,
+    });
   });
 });

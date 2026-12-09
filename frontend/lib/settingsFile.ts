@@ -7,12 +7,14 @@
 
 import yaml from "js-yaml";
 import Color from "buefy/src/utils/color";
-import { GAP_MAX_LEAD } from "@/constants";
+import { GAP_MAX_LEAD, LOUDNESS_TARGET_RANGE, MAX_LIMITING_RANGE } from "@/constants";
 import {
   CountInMode,
   COUNT_IN_MODES,
   FrameRate,
   FRAME_RATES,
+  HighlightMode,
+  HIGHLIGHT_MODES,
   OutputFormat,
   OUTPUT_FORMATS,
   BackgroundFit,
@@ -33,6 +35,7 @@ import { VoiceId } from "@/lib/voices";
 import { SeparationModel, TrackSource } from "@/types";
 import { parseFileSource } from "@/lib/trackSources";
 import { hintFrequency } from "@/lib/notes";
+import { readEffectStack } from "@/lib/effects/settings";
 import { SEPARATION_MODELS } from "@/stores/media";
 import type { VideoSettings } from "@/stores/settings";
 
@@ -89,7 +92,7 @@ function settingsDocument({
   voiceStyles,
 }: SettingsFileSource): Record<string, unknown> {
   // The video options' own model gives way to `separationModel`, the one the user actually picked.
-  const { vocalSeparationModel, color, titleStyle, ...rest } = videoOptions;
+  const { vocalSeparationModel, color, titleStyle, artistStyle, ...rest } = videoOptions;
   const styledVoices = Object.entries(voiceStyles).filter(([, style]) => !isEmptyOverride(style));
   const document: Record<string, unknown> = {
     song,
@@ -100,6 +103,7 @@ function settingsDocument({
     videoOptions: {
       ...rest,
       titleStyle: serializeVoiceStyle(titleStyle),
+      artistStyle: serializeVoiceStyle(artistStyle),
       color: Object.fromEntries(
         Object.entries(color).flatMap(([field, value]) =>
           value ? [[field, value.toString()]] : [],
@@ -115,7 +119,8 @@ function settingsDocument({
   return document;
 }
 
-// The video options the subtitles have no trace of.
+// The video options that an import can't read back from the subtitles.
+// Effects are included because an import skips their events.
 const VIDEO_OPTIONS_OUTSIDE_SUBTITLES = [
   "restoreGaps",
   "gapPreRoll",
@@ -124,28 +129,36 @@ const VIDEO_OPTIONS_OUTSIDE_SUBTITLES = [
   "gapFade",
   "gapLevelBalance",
   "restorePausesInLines",
+  "raiseLoudness",
+  "loudnessTarget",
+  "maxLimiting",
   "useBackground",
   "backgroundFit",
   "outputFormat",
   "resolution",
   "frameRate",
   "quality",
+  "visualEffects",
 ];
 
 // The video options that shape the subtitles without always showing in them:
 // a count-in, a staggered line or an instrumental screen only appears where a gap earns one,
-// and the top margin only counts when the lyrics are aligned to the top.
+// the top margin only counts when the lyrics are aligned to the top,
+// the title separator only appears between a title and an artist,
+// and a sweep by word reads back like a sweep by syllable.
 // The ASS import keeps them only where they reproduce the file.
 export const SUBTITLE_HINT_OPTIONS = [
   "addTitleScreen",
   "titleScreenDuration",
   "showTitle",
+  "titleSeparatorThickness",
   "countInMode",
   "dynamicCountIns",
   "countInText",
   "countInThreshold",
   "countInDuration",
   "addStaggeredLines",
+  "highlightMode",
   "topMargin",
   "instrumentalThreshold",
 ] as const;
@@ -229,6 +242,7 @@ const BOOLEAN_OPTIONS = [
   "useStoredDisplayPeriods",
   "restoreGaps",
   "restorePausesInLines",
+  "raiseLoudness",
   "useBackground",
 ] as const;
 
@@ -241,6 +255,8 @@ const POSITIVE_NUMBER_OPTIONS = [
 const GAP_SECONDS_OPTIONS = ["gapPostRoll", "gapMinLength", "gapFade"] as const;
 
 const SHADOW_OFFSET_OPTIONS = ["shadowX", "shadowY"] as const;
+
+const STYLE_OPTIONS = ["titleStyle", "artistStyle"] as const;
 
 // Files written before count-ins gained a "line" mode say addCountIns: true/false.
 const LEGACY_COUNT_IN_KEY = "addCountIns";
@@ -261,14 +277,19 @@ const KNOWN_VIDEO_OPTIONS = [
   ...POSITIVE_NUMBER_OPTIONS,
   ...GAP_SECONDS_OPTIONS,
   ...SHADOW_OFFSET_OPTIONS,
+  ...STYLE_OPTIONS,
+  "titleSeparatorThickness",
   "gapPreRoll",
   "gapLevelBalance",
+  "loudnessTarget",
+  "maxLimiting",
   "outlineWidth",
   "countInMode",
   LEGACY_COUNT_IN_KEY,
   LEGACY_BACKGROUND_KEY,
   "countInText",
   "instrumentalThreshold",
+  "highlightMode",
   "outputFormat",
   "backgroundFit",
   "resolution",
@@ -278,9 +299,9 @@ const KNOWN_VIDEO_OPTIONS = [
   "lineSpacing",
   "topMargin",
   "font",
-  "titleStyle",
   "color",
   "vocalSeparationModel",
+  "visualEffects",
 ];
 
 const COLOR_FIELDS = ["background", "primary", "secondary", "outline", "shadow"] as const;
@@ -458,6 +479,23 @@ function readOutputFormat(
   return normalized as OutputFormat;
 }
 
+function readHighlightMode(
+  value: unknown,
+  path: string,
+  warnings: string[],
+): HighlightMode | undefined {
+  const name = readString(value, path, warnings);
+  if (name === undefined) return undefined;
+  const normalized = name.trim().toLowerCase();
+  if (!HIGHLIGHT_MODES.some((mode) => mode === normalized)) {
+    warnings.push(
+      `${path}: expected ${HIGHLIGHT_MODES.join(", ")}, ignoring ${JSON.stringify(value)}`,
+    );
+    return undefined;
+  }
+  return normalized as HighlightMode;
+}
+
 function readBackgroundFit(
   value: unknown,
   path: string,
@@ -601,6 +639,14 @@ function parseVideoOptions(raw: unknown, warnings: string[]): Partial<VideoSetti
     if (value !== undefined) options[key] = value;
   }
 
+  const separator = readNumberBetween(
+    raw.titleSeparatorThickness,
+    "videoOptions.titleSeparatorThickness",
+    warnings,
+    0,
+  );
+  if (separator !== undefined) options.titleSeparatorThickness = separator;
+
   const outlineWidth = readOutlineWidth(raw.outlineWidth, "videoOptions.outlineWidth", warnings);
   if (outlineWidth !== undefined) options.outlineWidth = outlineWidth;
 
@@ -645,8 +691,28 @@ function parseVideoOptions(raw: unknown, warnings: string[]): Partial<VideoSetti
   );
   if (balance !== undefined) options.gapLevelBalance = balance;
 
+  const loudnessTarget = readNumberBetween(
+    raw.loudnessTarget,
+    "videoOptions.loudnessTarget",
+    warnings,
+    LOUDNESS_TARGET_RANGE.min,
+    LOUDNESS_TARGET_RANGE.max,
+  );
+  if (loudnessTarget !== undefined) options.loudnessTarget = loudnessTarget;
+  const maxLimiting = readNumberBetween(
+    raw.maxLimiting,
+    "videoOptions.maxLimiting",
+    warnings,
+    MAX_LIMITING_RANGE.min,
+    MAX_LIMITING_RANGE.max,
+  );
+  if (maxLimiting !== undefined) options.maxLimiting = maxLimiting;
+
   const countInMode = readCountInMode(raw.countInMode, "videoOptions.countInMode", warnings);
   if (countInMode !== undefined) options.countInMode = countInMode;
+
+  const highlight = readHighlightMode(raw.highlightMode, "videoOptions.highlightMode", warnings);
+  if (highlight !== undefined) options.highlightMode = highlight;
 
   const alignment = readAlignment(
     raw.verticalAlignment,
@@ -705,12 +771,15 @@ function parseVideoOptions(raw: unknown, warnings: string[]): Partial<VideoSetti
     }
   }
 
-  // An empty title style is a setting of its own: the title is drawn like the lyrics.
-  if (raw.titleStyle !== undefined && raw.titleStyle !== null) {
-    if (isMapping(raw.titleStyle)) {
-      options.titleStyle = parseVoiceStyle(raw.titleStyle, "videoOptions.titleStyle", warnings);
+  // An empty style is a setting of its own: the title is drawn like the lyrics,
+  // and the artist like the title.
+  for (const key of STYLE_OPTIONS) {
+    const style = raw[key];
+    if (style === undefined || style === null) continue;
+    if (isMapping(style)) {
+      options[key] = parseVoiceStyle(style, `videoOptions.${key}`, warnings);
     } else {
-      warnings.push("videoOptions.titleStyle: expected a mapping, ignoring it");
+      warnings.push(`videoOptions.${key}: expected a mapping, ignoring it`);
     }
   }
 
@@ -727,6 +796,9 @@ function parseVideoOptions(raw: unknown, warnings: string[]): Partial<VideoSetti
       warnings.push("videoOptions.color: expected a mapping, ignoring it");
     }
   }
+
+  const effects = readEffectStack(raw.visualEffects, "videoOptions.visualEffects", warnings);
+  if (effects !== undefined) options.visualEffects = effects;
 
   return options;
 }

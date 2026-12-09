@@ -576,6 +576,7 @@ async def index(request: Request):
         "max_upload_bytes": settings.MAX_UPLOAD_BYTES,
         "default_separation_model": settings.DEFAULT_SEPARATION_MODEL,
         "app_name": settings.APP_NAME,
+        "source_url": settings.SOURCE_URL,
     }
     return templates.TemplateResponse("index.html", context)
 

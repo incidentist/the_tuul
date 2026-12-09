@@ -1,5 +1,14 @@
 import { test, expect, Page } from "@playwright/test";
-import { expectLyricsText, lyricsEditor, navigateToTab, TabId } from "../e2e/utils";
+import fs from "fs/promises";
+import {
+  enableAdvancedMode,
+  expectLyricsText,
+  getFixturePath,
+  lyricsEditor,
+  navigateToTab,
+  openSettingsSection,
+  TabId,
+} from "../e2e/utils";
 import { AppServer, Gateway, buildApp } from "./server";
 
 const LYRICS = "Sung while the server is away";
@@ -91,6 +100,31 @@ test("the app opens while the host answers 503", async ({ page }) => {
   await page.reload();
 
   await expectAppRestored(page);
+});
+
+test("a plugin can be installed offline, and is still there after a reload", async ({
+  page,
+  context,
+}) => {
+  await openControlled(page);
+  await enableAdvancedMode(page);
+  await context.setOffline(true);
+  await page.reload();
+  await navigateToTab(page, TabId.Submit);
+  await openSettingsSection(page, "Plugins");
+  await page.getByRole("button", { name: "Install a Plugin" }).click();
+  const dialog = page.getByRole("dialog", { name: "Install a plugin" });
+  await dialog
+    .getByRole("textbox", { name: "Plugin code" })
+    .fill(await fs.readFile(getFixturePath("plugin.js"), "utf8"));
+  await dialog.getByRole("button", { name: "Install", exact: true }).click();
+  const card = page.getByRole("button", { name: "Test Discs", exact: true });
+  // Reading a plugin's code may take 20 s.
+  await expect(card).toBeVisible({ timeout: 25000 });
+
+  await page.reload();
+  await navigateToTab(page, TabId.Submit);
+  await expect(card).toBeVisible();
 });
 
 test("a new deployment offers to reload into it", async ({ page }) => {

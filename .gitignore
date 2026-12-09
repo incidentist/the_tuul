@@ -11,6 +11,7 @@ api/pretrained_models/*.onnx
 api/pretrained_models/*.ckpt
 api/pretrained_models/*.pth
 api/pretrained_models/*.safetensors
+api/pretrained_models/*.th
 api/pretrained_models/mms_fa/
 songs/
 tests/song_files/
@@ -27,6 +28,8 @@ playwright-report/
 google-application-credentials.json
 # Intermediate frames for scripts/capture-gifs.mjs
 .gif-frames/
+# Built by scripts/build-plugins.mjs.
+/plugins/dist/
 # Per-deployment files kept out of git, such as the custom intro.
 /local/*
 !/local/.gitkeep

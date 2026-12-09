@@ -5,6 +5,7 @@ import {
   SYNC_TOLERANCE_SECONDS,
   syncBackgroundVideo,
 } from "./backgroundVideo";
+import { NO_DELAY } from "./scene";
 
 class FakeVideo implements BackgroundVideo {
   paused = true;
@@ -41,8 +42,8 @@ class FakeVideo implements BackgroundVideo {
   });
 }
 
-const PLAYING = { audioDelay: 0, isPlaying: true };
-const PAUSED = { audioDelay: 0, isPlaying: false };
+const PLAYING = { timeMap: NO_DELAY, isPlaying: true };
+const PAUSED = { timeMap: NO_DELAY, isPlaying: false };
 
 describe("syncBackgroundVideo", () => {
   it("starts the video at the playhead when the audio plays", () => {
@@ -145,7 +146,7 @@ describe("syncBackgroundVideo", () => {
     const video = new FakeVideo();
     video.currentTime = 30;
     video.seeks = [];
-    const options = { audioDelay: 5, isPlaying: true };
+    const options = { timeMap: { songDelay: 5, backgroundOffset: 0 }, isPlaying: true };
 
     syncBackgroundVideo(video, 2, options);
     syncBackgroundVideo(video, 4, options);
@@ -161,7 +162,7 @@ describe("syncBackgroundVideo", () => {
 
   it("holds the first frame for longer under a positive offset", () => {
     const video = new FakeVideo();
-    const options = { audioDelay: 5, videoOffset: 0.5, isPlaying: true };
+    const options = { timeMap: { songDelay: 5, backgroundOffset: 0.5 }, isPlaying: true };
 
     syncBackgroundVideo(video, 5.4, options);
     expect(video.play).not.toHaveBeenCalled();
@@ -173,7 +174,7 @@ describe("syncBackgroundVideo", () => {
 
   it("skips the start of the video under a negative offset", () => {
     const video = new FakeVideo();
-    const options = { audioDelay: 5, videoOffset: -1.5, isPlaying: true };
+    const options = { timeMap: { songDelay: 5, backgroundOffset: -1.5 }, isPlaying: true };
 
     syncBackgroundVideo(video, 2, options);
     expect(video.seeks).toEqual([1.5]);
@@ -187,7 +188,10 @@ describe("syncBackgroundVideo", () => {
   it("loops back to the very start of a trimmed video, as the render does", () => {
     const video = new FakeVideo(10);
 
-    syncBackgroundVideo(video, 9, { audioDelay: 0, videoOffset: -1.5, isPlaying: false });
+    syncBackgroundVideo(video, 9, {
+      timeMap: { songDelay: 0, backgroundOffset: -1.5 },
+      isPlaying: false,
+    });
 
     expect(video.seeks).toEqual([0.5]);
   });

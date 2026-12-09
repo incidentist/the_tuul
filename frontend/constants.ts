@@ -19,6 +19,14 @@ export function appName(): string {
   return meta?.content || "Le Toul";
 }
 
+/**
+ * Where the app's source code lives, from the SOURCE_URL setting the server renders into the page.
+ */
+export function sourceUrl(): string {
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="tuul-source-url"]');
+  return meta?.content || "https://github.com/vctls/le_toul";
+}
+
 export const LYRIC_MARKERS = {
   SEGMENT_START: 1,
   SEGMENT_END: 2,
@@ -68,6 +76,13 @@ export const DEFAULT_GAP_FADE = 0.1;
 export const GAP_MAX_LEAD = 0.2;
 // The whole level match raises the backing track, so the video keeps the original's level.
 export const DEFAULT_GAP_LEVEL_BALANCE = 1;
+
+// In LUFS.
+export const DEFAULT_LOUDNESS_TARGET = -14;
+export const LOUDNESS_TARGET_RANGE = { min: -30, max: -6 };
+// In dB.
+export const DEFAULT_MAX_LIMITING = 6;
+export const MAX_LIMITING_RANGE = { min: 0, max: 20 };
 
 // A button that turns into Cancel under the pointer that just clicked it ignores clicks this long,
 // so a double click doesn't call off what it started.

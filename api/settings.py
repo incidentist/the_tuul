@@ -27,6 +27,9 @@ DEBUG = os.getenv("DEBUG", "True") != "False"
 # The name shown in the page title and header.
 APP_NAME = os.getenv("APP_NAME", "Le Toul")
 
+# Where the app's source code lives, linked from the menu and given to LRCLIB.
+SOURCE_URL = os.getenv("SOURCE_URL", "https://github.com/vctls/le_toul")
+
 # Serve a service worker that removes itself and its caches, in place of the app's.
 # This is the way back from a broken worker,
 # since browsers keep running one until it's replaced.

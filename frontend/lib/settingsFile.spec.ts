@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import yaml from "js-yaml";
 import Color from "buefy/src/utils/color";
 import {
@@ -10,7 +10,20 @@ import {
 } from "./settingsFile";
 import { VerticalAlignment } from "./timing";
 import type { VideoSettings } from "@/stores/settings";
+import type { EffectSetting } from "@/lib/effects/settings";
 import { BACKING_VOCALS_HQ_SEPARATOR_MODEL, NO_VOCALS_SEPARATOR_MODEL } from "@/stores/media";
+
+vi.mock("./effects/registry", async () => {
+  const { default: ball } = await import("../../plugins/bouncing-ball");
+  return { EFFECTS: [ball] };
+});
+
+const BALL: EffectSetting = {
+  id: "bouncing-ball",
+  version: "1.0.0",
+  enabled: true,
+  options: { landOn: "word", radius: 4.5, maxHeight: 10, fill: "#ffcc00" },
+};
 
 // A file shaped exactly like the one the Submit tab exports.
 const EXPORTED_FILE = yaml.dump({
@@ -108,6 +121,13 @@ describe("parseSettingsYaml", () => {
     expect(anna?.shadow?.toString()).toBe("#fedcba");
   });
 
+  test("skips a negative title separator thickness", () => {
+    const parsed = parseSettingsYaml("videoOptions:\n  titleSeparatorThickness: -1\n");
+
+    expect(parsed.videoOptions.titleSeparatorThickness).toBeUndefined();
+    expect(parsed.warnings.join("\n")).toContain("videoOptions.titleSeparatorThickness");
+  });
+
   test("skips a negative outline width", () => {
     const parsed = parseSettingsYaml(
       yaml.dump({
@@ -165,11 +185,23 @@ describe("parseSettingsYaml", () => {
     expect(parsed.warnings.join("\n")).toContain("videoOptions.titleScreenDuration");
   });
 
-  test("reads an empty title style, which draws the title like the lyrics", () => {
-    const parsed = parseSettingsYaml("videoOptions:\n  titleStyle: {}\n");
+  test("reads an empty title or artist style, which inherits every field", () => {
+    const parsed = parseSettingsYaml("videoOptions:\n  titleStyle: {}\n  artistStyle: {}\n");
 
     expect(parsed.warnings).toEqual([]);
-    expect(parsed.videoOptions).toEqual({ titleStyle: {} });
+    expect(parsed.videoOptions).toEqual({ titleStyle: {}, artistStyle: {} });
+  });
+
+  test("reads the highlight mode, and skips one it doesn't know", () => {
+    const parsed = parseSettingsYaml("videoOptions:\n  highlightMode: Word-Instant\n");
+    expect(parsed.videoOptions.highlightMode).toBe("word-instant");
+    expect(parsed.warnings).toEqual([]);
+
+    const unknown = parseSettingsYaml("videoOptions:\n  highlightMode: blink\n");
+    expect(unknown.videoOptions).not.toHaveProperty("highlightMode");
+    expect(unknown.warnings).toEqual([
+      'videoOptions.highlightMode: expected sweep, instant, word-sweep, word-instant, none, ignoring "blink"',
+    ]);
   });
 
   test("skips a negative instrumental threshold", () => {
@@ -207,6 +239,21 @@ describe("parseSettingsYaml", () => {
     expect(parsed.warnings).toEqual([
       "videoOptions.gapPreRoll: expected a number at least -0.2, ignoring -0.5",
       "videoOptions.gapLevelBalance: expected a number from 0 to 1, ignoring 2",
+    ]);
+  });
+
+  test("reads the loudness settings, and skips those out of range", () => {
+    expect(
+      parseSettingsYaml(
+        "videoOptions:\n  raiseLoudness: true\n  loudnessTarget: -12\n  maxLimiting: 0\n",
+      ).videoOptions,
+    ).toEqual({ raiseLoudness: true, loudnessTarget: -12, maxLimiting: 0 });
+
+    const parsed = parseSettingsYaml("videoOptions:\n  loudnessTarget: 14\n  maxLimiting: -1\n");
+    expect(parsed.videoOptions).toEqual({});
+    expect(parsed.warnings).toEqual([
+      "videoOptions.loudnessTarget: expected a number from -30 to -6, ignoring 14",
+      "videoOptions.maxLimiting: expected a number from 0 to 20, ignoring -1",
     ]);
   });
 
@@ -376,7 +423,9 @@ describe("serializeSettingsYaml", () => {
       addTitleScreen: false,
       titleScreenDuration: 5.5,
       showTitle: false,
+      titleSeparatorThickness: 2.5,
       titleStyle: { fontName: "Georgia", primary: Color.parse("#123456"), shadowX: 2 },
+      artistStyle: { fontSize: 20, primary: Color.parse("#654321") },
       countInMode: "line",
       countInText: "1 2 3 ",
       dynamicCountIns: false,
@@ -402,6 +451,7 @@ describe("serializeSettingsYaml", () => {
       outlineWidth: 2,
       shadowX: 1,
       shadowY: -1,
+      visualEffects: [BALL],
     } as VideoSettings,
     voiceStyles: { Anna: { fontSize: 26, primary: Color.parse("#abcdef") }, Ben: {} },
   };
@@ -421,6 +471,9 @@ describe("serializeSettingsYaml", () => {
     });
     expect(parsed.videoOptions.color?.primary.toString()).toBe("#222222");
     expect(parsed.videoOptions.color?.shadow?.toString()).toBe("#555555");
+    expect(parsed.videoOptions.titleSeparatorThickness).toBe(2.5);
+    expect(parsed.videoOptions.artistStyle?.fontSize).toBe(20);
+    expect(parsed.videoOptions.artistStyle?.primary?.toString()).toBe("#654321");
     expect(parsed.videoOptions.outlineWidth).toBe(2);
     expect(parsed.videoOptions.shadowY).toBe(-1);
     expect(parsed.videoOptions.resolution).toBe("720p");
@@ -429,6 +482,7 @@ describe("serializeSettingsYaml", () => {
     expect(parsed.videoOptions.backgroundFit).toBe("fit");
     expect(Object.keys(parsed.voiceStyles ?? {})).toEqual(["Anna"]);
     expect(parsed.voiceStyles?.Anna.primary?.toString()).toBe("#abcdef");
+    expect(parsed.videoOptions.visualEffects).toEqual([BALL]);
   });
 
   test("writes the picked separation model at the top level only", () => {
@@ -485,9 +539,11 @@ describe("serializeSubtitleSettings", () => {
       titleScreenDuration: 4,
       showTitle: true,
       titleStyle: {},
+      artistStyle: {},
       countInMode: "line",
       countInText: "",
       instrumentalThreshold: 5.6,
+      highlightMode: "word-sweep",
       verticalAlignment: VerticalAlignment.Middle,
       useBackground: false,
       backgroundFit: "fill",
@@ -495,6 +551,7 @@ describe("serializeSubtitleSettings", () => {
       resolution: "1080p",
       frameRate: 30,
       quality: "standard",
+      visualEffects: [BALL],
       font: { size: 33, name: "Verdana" },
       color: {
         background: Color.parse("#000000"),
@@ -522,12 +579,14 @@ describe("serializeSubtitleSettings", () => {
         resolution: "1080p",
         frameRate: 30,
         quality: "standard",
+        visualEffects: [BALL],
         color: { background: "#000000" },
         addTitleScreen: true,
         titleScreenDuration: 4,
         showTitle: true,
         countInMode: "line",
         countInText: "",
+        highlightMode: "word-sweep",
         instrumentalThreshold: 5.6,
       },
     });
@@ -537,6 +596,7 @@ describe("serializeSubtitleSettings", () => {
       showTitle: true,
       countInMode: "line",
       countInText: "",
+      highlightMode: "word-sweep",
       instrumentalThreshold: 5.6,
     });
   });

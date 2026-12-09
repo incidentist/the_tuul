@@ -6,6 +6,38 @@ import vue from "@vitejs/plugin-vue";
 import { resolve } from "path";
 import { renderCustomIntro } from "./frontend/lib/customIntro";
 
+const PLUGIN_SOURCE_QUERY = "plugin-source";
+
+/**
+ * Import a module as text with `?plugin-source`.
+ * It is bundled with its imports into one ES module, for the QuickJS sandbox.
+ */
+export function pluginSourcePlugin(): Plugin {
+  return {
+    name: "plugin-source",
+    async load(id) {
+      const [file, query] = id.split("?");
+      if (query !== PLUGIN_SOURCE_QUERY) {
+        return undefined;
+      }
+      const { build } = await import("esbuild");
+      const result = await build({
+        entryPoints: [file],
+        bundle: true,
+        write: false,
+        metafile: true,
+        format: "esm",
+        target: "es2022",
+        alias: { "@": resolve(__dirname, "./frontend") },
+      });
+      for (const input of Object.keys(result.metafile.inputs)) {
+        this.addWatchFile(resolve(input));
+      }
+      return `export default ${JSON.stringify(result.outputFiles[0].text)};`;
+    },
+  };
+}
+
 const CUSTOM_INTRO_ID = "virtual:custom-intro";
 const RESOLVED_CUSTOM_INTRO_ID = `\0${CUSTOM_INTRO_ID}`;
 
@@ -62,6 +94,7 @@ const commonConfig: UserConfig = {
   plugins: [
     vue(),
     customIntroPlugin(),
+    pluginSourcePlugin(),
     // Custom plugin for loading jsmediatags (an old cjs script) correctly in esm
     {
       name: "handle-jsmediatags",
@@ -95,8 +128,17 @@ const commonConfig: UserConfig = {
     // which pre-bundling would break.
     exclude: ["jassub"],
     // Its CommonJS dependency is then left unconverted unless named here.
-    include: ["jassub > throughput"],
+    // The sandbox is only imported when a plugin needs it.
+    // Vite would then pre-bundle it and reload the page, unless it is named here.
+    include: [
+      "jassub > throughput",
+      "quickjs-emscripten-core",
+      "@jitl/quickjs-singlefile-mjs-release-sync",
+    ],
   },
+  // The ES format lets a worker import the sandbox only when a plugin needs it.
+  // Worker builds don't use the plugins above, so this one is listed again.
+  worker: { format: "es", plugins: () => [pluginSourcePlugin()] },
   build: {
     outDir: "../api/assets/bundles",
     emptyOutDir: true,

@@ -9,6 +9,7 @@ import { joinRows } from "./assRows";
 import {
   createMultiVoiceAssFile,
   DEFAULT_KARAOKE_OPTIONS,
+  HighlightMode,
   KaraokeOptions,
   layOutVoices,
   VerticalAlignment,
@@ -42,19 +43,41 @@ type FittedKey =
   | "countInThreshold"
   | "countInDuration"
   | "addStaggeredLines"
+  | "highlightMode"
   | "verticalAlignment"
   | "lineSpacing"
   | "topMargin"
+  | "titleSeparatorThickness"
   | "instrumentalThreshold";
 
 type Candidates = (options: KaraokeOptions) => unknown[];
 
 const MAX_SPACERS = 3;
 const PLACEMENT_ROUNDS = 4;
-const INSTRUMENTAL_BAR = /\{\\p1\}m [-\d. ]+l/;
+const BAR = /\{\\p1\}m [-\d. ]+l/;
+
+function isBar(event: AssEvent): boolean {
+  return BAR.test(event.text) && !/[^\s]/.test(drawn(event));
+}
 
 function isInstrumental(event: AssEvent): boolean {
-  return INSTRUMENTAL_BAR.test(event.text) && !/[^\s]/.test(drawn(event));
+  return isBar(event) && parseKaraoke(event.text).timed;
+}
+
+/**
+ * Check whether the event is the line between the title and the artist, which has no sweep.
+ */
+export function isTitleSeparator(event: AssEvent): boolean {
+  return isBar(event) && !parseKaraoke(event.text).timed;
+}
+
+/**
+ * Get the thickness of the line between the title and the artist, or zero when there is none.
+ */
+function separatorThickness(events: AssEvent[]): number {
+  const separator = events.find(isTitleSeparator);
+  // The shape is "m 0 0 l <width> 0 <width> <thickness> 0 <thickness>".
+  return Number(separator?.text.match(/ l [\d.]+ 0 [\d.]+ ([\d.]+)/)?.[1] ?? 0);
 }
 
 function drawn(event: AssEvent): string {
@@ -106,6 +129,25 @@ function countIns(events: AssEvent[]) {
       ),
     )
     .filter((syllables) => syllables.length > 0);
+}
+
+/**
+ * The highlight modes the lyrics' tags allow. Instant by word and none set colors with `\1c`,
+ * and a sweep by word reads back like a sweep by syllable, so the hint tells those two apart.
+ */
+function highlightCandidates(events: AssEvent[]): Partial<Record<FittedKey, Candidates>> {
+  const tags = events.flatMap((event) =>
+    parseKaraoke(event.text).syllables.flatMap((syllable) => syllable.tags),
+  );
+  const swept = events.some((event) => /\\(kf|K)\d/.test(event.text));
+  const modes: HighlightMode[] = tags.some((tag) => tag.startsWith("\\t("))
+    ? ["word-instant"]
+    : tags.some((tag) => tag.startsWith("\\1c"))
+      ? ["none"]
+      : swept
+        ? ["sweep", "word-sweep"]
+        : ["instant"];
+  return { highlightMode: () => modes };
 }
 
 function countInCandidates(events: AssEvent[]): Partial<Record<FittedKey, Candidates>> {
@@ -262,6 +304,7 @@ export function shadowOffset(event: AssEvent): [number, number] | undefined {
 export interface FitContext {
   song: { title?: string; artist?: string } | null;
   titleStyle?: KaraokeOptions["titleStyle"];
+  artistStyle?: KaraokeOptions["artistStyle"];
   // How far the file holds the song back, in centiseconds.
   delay: number;
   // How long the song lasts, in seconds, when the file says.
@@ -276,16 +319,17 @@ export interface FitContext {
 export function fitOwnRender(
   document: AssDocument,
   voices: FitVoice[],
-  { song, titleStyle, delay, duration, hints = {} }: FitContext,
+  { song, titleStyle, artistStyle, delay, duration, hints = {} }: FitContext,
 ): FitResult {
   const fileEvents = document.events.filter((event) => !event.comment);
-  const lyricEvents = fileEvents.filter((event) => !isInstrumental(event));
+  const lyricEvents = fileEvents.filter((event) => !isBar(event));
   // Otherwise the song runs at least until the last line is gone,
   // and only the end of the last fade-out would tell how much longer.
   const songDuration =
     duration ?? Math.max(...fileEvents.map((event) => event.end - delay)) / 100 + LINE_FADE;
-  // The title may cast a shadow of its own.
+  // The title and artist may cast shadows of their own.
   const shadow = fileEvents
+    .filter((event) => !isTitleSeparator(event))
     .slice(song ? 2 : 0)
     .map(shadowOffset)
     .find(Boolean);
@@ -324,7 +368,11 @@ export function fitOwnRender(
   const candidates: Partial<Record<FittedKey, Candidates>> = {
     ...layoutCandidates(lyricEvents, fontSize),
     ...countInCandidates(fileEvents),
+    ...highlightCandidates(lyricEvents),
     addStaggeredLines: () => [true, false],
+    ...(song?.title && song.artist
+      ? { titleSeparatorThickness: () => [separatorThickness(fileEvents)] }
+      : {}),
     instrumentalThreshold: fileEvents.some(isInstrumental)
       ? instrumentalCandidates(render)
       : () => [0],
@@ -335,8 +383,9 @@ export function fitOwnRender(
     ...styleOptions(voices[0].style),
     ...fixed,
     ...hints,
-    // The import reads the title style from the file, so it is drawn with but not fitted.
+    // The import reads these styles from the file, so they are drawn with but not fitted.
     ...(titleStyle ? { titleStyle } : {}),
+    ...(artistStyle ? { artistStyle } : {}),
     useStoredDisplayPeriods: false,
   };
   const observed = new Set<FittedKey>();

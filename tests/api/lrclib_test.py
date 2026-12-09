@@ -89,7 +89,7 @@ def test_an_exact_synced_hit_is_taken_without_searching():
     match = find(lrclib)
 
     assert match.lyrics == "Vel oma trin\nSossa lein"
-    assert match.url == "https://lrclib.net/lyrics/7"
+    assert match.url == "https://lrclib.net/tracks/7"
     assert (match.title, match.artist, match.album, match.duration) == (
         "Glim Tovar",
         "The Wendels",

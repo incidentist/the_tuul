@@ -11,6 +11,7 @@ import { extensionForBlob } from "@/lib/audio";
 import { backgroundExtension, hasBackgroundExtension } from "@/lib/background";
 import { SEPARATION_MODELS, separationModelShortName } from "@/lib/separationModels";
 import { parseFileSource } from "@/lib/trackSources";
+import { withPlainSpaces } from "@/lib/whitespace";
 import type { TrackPair } from "@/stores/media";
 import type { SeparationModel, TrackKind, TrackSource } from "@/types";
 
@@ -169,6 +170,18 @@ export function projectSongEntryName(sourceName: string): string {
  */
 export function projectBackgroundEntryName(background: Blob): string {
   return `${BACKGROUND_STEM}.${backgroundExtension(background)}`;
+}
+
+/**
+ * Get the name that the exporter gives the rendered video.
+ */
+export function projectVideoEntryName(
+  artist: string | null,
+  title: string | null,
+  extension: string,
+): string {
+  const name = artist && title ? `${artist} - ${title} [karaoke]` : "karaoke";
+  return `${withPlainSpaces(name)}.${extension}`;
 }
 
 export function classifyProjectFolder(files: File[]): ProjectFolder {

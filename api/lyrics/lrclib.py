@@ -19,7 +19,7 @@ logger = structlog.get_logger(__name__)
 
 SITE_URL = "https://lrclib.net"
 # LRCLIB requires clients to give their name, version and a link.
-USER_AGENT = f"LeToul/{settings.APP_VERSION} (https://github.com/vctls/le_toul)"
+USER_AGENT = f"{''.join(settings.APP_NAME.split())}/{settings.APP_VERSION} ({settings.SOURCE_URL})"
 
 # In seconds. A search tries each in turn, and takes the first that has a record.
 TOLERANCES = (2.0, 5.0, 10.0)
@@ -296,7 +296,7 @@ def _match(record: Record) -> LyricsMatch:
         artist=str(record.get("artistName") or ""),
         album=record.get("albumName") or None,
         duration=float(duration) if isinstance(duration, int | float) else None,
-        url=f"{SITE_URL}/lyrics/{record_id}" if record_id is not None else None,
+        url=f"{SITE_URL}/tracks/{record_id}" if record_id is not None else None,
         lyrics=None if instrumental else record.get("plainLyrics"),
         instrumental=instrumental,
     )

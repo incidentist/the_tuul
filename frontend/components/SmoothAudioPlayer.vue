@@ -69,22 +69,6 @@ export default defineComponent({
     };
   },
   methods: {
-    addEventListener(
-      eventName: string,
-      callback: EventListenerOrEventListenerObject,
-      useCapture: boolean = false,
-    ) {
-      const audio = this.$refs.audioPlayer as HTMLAudioElement;
-      audio.addEventListener(eventName, callback, useCapture);
-    },
-    removeEventListener(
-      eventName: string,
-      callback: EventListenerOrEventListenerObject,
-      useCapture: boolean = false,
-    ) {
-      const audio = this.$refs.audioPlayer as HTMLAudioElement;
-      audio.removeEventListener(eventName, callback, useCapture);
-    },
     startTimeUpdateLoop(event: Event) {
       this.$emit("play", event);
       const updateTime = () => {

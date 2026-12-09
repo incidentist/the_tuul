@@ -1,12 +1,13 @@
 import { createApp } from "vue";
 import Buefy from "buefy";
 import { createPinia } from "pinia";
-import { setupErrorHandling } from "@/lib/util";
+import { noticeErrorsWith, setupErrorHandling } from "@/lib/util";
 import App from "@/App.vue";
 import "@/main.scss";
 import { useHistoryStore } from "@/stores/history";
 import { useTimingsStore } from "@/stores/timings";
 import { useLyricsLookupStore } from "@/stores/lyricsLookup";
+import { usePluginsStore } from "@/stores/plugins";
 import { applyThemePreference, loadThemePreference } from "@/lib/colorScheme";
 import { appName } from "@/constants";
 import { registerServiceWorker } from "@/lib/serviceWorker";
@@ -31,6 +32,7 @@ window.addEventListener("load", function () {
     defaultIconComponent: "font-awesome-icon",
   });
   app.config.errorHandler = logError;
+  noticeErrorsWith(app.config.globalProperties.$buefy.snackbar);
   app.component("font-awesome-icon", FontAwesomeIcon);
 
   // Options stores can't auto-wire persistence via watch() inside setup, so
@@ -42,6 +44,7 @@ window.addEventListener("load", function () {
   useHistoryStore().setupPersistence();
 
   void useLyricsLookupStore().loadProvider();
+  void usePluginsStore().load();
 
   const root = app.mount("#app");
 

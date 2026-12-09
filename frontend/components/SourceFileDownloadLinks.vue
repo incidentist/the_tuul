@@ -14,6 +14,8 @@ import { defineComponent, PropType } from "vue";
 import { projectBackgroundEntryName, trackEntries } from "@/lib/projectFolder";
 import type { TrackPair } from "@/stores/media";
 
+type FileData = Blob | string | (() => Promise<string>);
+
 export default defineComponent({
   props: {
     // The trailing space is load-bearing: template whitespace before the first file is stripped at compile time.
@@ -21,14 +23,15 @@ export default defineComponent({
     song: File,
     lyrics: String,
     timings: String,
-    subtitles: String,
+    // A function is only called for a download, since the subtitles can take a while to write.
+    subtitles: [String, Function] as PropType<string | (() => Promise<string>)>,
     settings: String,
     fonts: { type: Array as PropType<File[]>, default: () => [] },
     tracks: { type: Array as PropType<TrackPair[]>, default: () => [] },
     background: Blob,
   },
   computed: {
-    files(): { name: string; data: Blob | string }[] {
+    files(): { name: string; data: FileData }[] {
       return [
         ...(this.song ? [{ name: this.song.name, data: this.song }] : []),
         ...(this.lyrics ? [{ name: "lyrics.txt", data: this.lyrics }] : []),
@@ -44,8 +47,9 @@ export default defineComponent({
     },
   },
   methods: {
-    download(data: Blob | string, filename: string) {
-      const blob = data instanceof Blob ? data : new Blob([data], { type: "text/plain" });
+    async download(data: FileData, filename: string) {
+      const content = typeof data === "function" ? await data() : data;
+      const blob = content instanceof Blob ? content : new Blob([content], { type: "text/plain" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;

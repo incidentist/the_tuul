@@ -221,7 +221,7 @@ test.describe("Timing tab Lines mode", () => {
   test("stops a dragged end at the line at its height, which then appears as it ends", async ({
     page,
   }) => {
-    // Two screens of two lines, so One and Three share a height. Three is sung from 5 s.
+    // Two screens of two lines, so One and Three share a height. Three counts in from 4 s.
     await setupDisplayMode(page, "One\nTwo\n\nThree\nFour");
     const frames = page.locator('[part="display-band"]');
     const pixelsPerSecond = await waveformPixelsPerSecond(page);
@@ -237,15 +237,15 @@ test.describe("Timing tab Lines mode", () => {
     // Hovering One marks where its end would reach Three. Nothing limits its start.
     const endLimit = page.locator('[part~="display-band-limit-end"]');
     await expect(endLimit).toBeVisible();
-    expect(await secondsAt(endLimit)).toBeCloseTo(5, 1);
+    expect(await secondsAt(endLimit)).toBeCloseTo(4, 1);
     await expect(page.locator('[part~="display-band-limit-start"]')).toBeHidden();
 
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2 + 6 * pixelsPerSecond, y, { steps: 10 });
     await page.mouse.up();
 
-    await expect.poll(() => firstSegment(page)).toMatchObject({ displayEnd: 5 });
-    await expect.poll(() => secondsAt(frames.nth(2))).toBeCloseTo(5, 1);
+    await expect.poll(() => firstSegment(page)).toMatchObject({ displayEnd: 4 });
+    await expect.poll(() => secondsAt(frames.nth(2))).toBeCloseTo(4, 1);
     await expect(page.locator("[data-overlaps]")).toHaveCount(0);
   });
 

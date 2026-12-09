@@ -90,8 +90,8 @@ function moveSourcemapsPlugin(options: MoveSourcemapsOptions = {}): Plugin {
 }
 
 /**
- * Fill the page's meta tags from APP_NAME and DEFAULT_SEPARATION_MODEL, as the server's template
- * does.
+ * Fill the page's meta tags from APP_NAME, SOURCE_URL and DEFAULT_SEPARATION_MODEL, as the
+ * server's template does.
  */
 function pageMetaPlugin(env: Record<string, string>): Plugin {
   const escape = (value = "") =>
@@ -103,6 +103,7 @@ function pageMetaPlugin(env: Record<string, string>): Plugin {
       handler: (html) =>
         html
           .replaceAll("%APP_NAME%", escape(env.APP_NAME))
+          .replaceAll("%SOURCE_URL%", escape(env.SOURCE_URL))
           .replaceAll("%DEFAULT_SEPARATION_MODEL%", escape(env.DEFAULT_SEPARATION_MODEL)),
     },
   };

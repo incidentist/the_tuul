@@ -92,7 +92,7 @@ test.describe("Submit preview track switching", () => {
     await setupTestEnvironment(page);
   });
 
-  test("preview keeps playing across track switches, seeks, and reload", async ({
+  test("preview keeps playing across track switches and seeks, and plays the same track after a reload", async ({
     page,
     context,
   }) => {
@@ -139,11 +139,13 @@ test.describe("Submit preview track switching", () => {
     // And once more to backing, to catch wedging on repeat switches
     await page.locator(TRACK_SELECT).selectOption({ index: 1 });
     await expectPlayingAndAdvancing(page, "after second switch to backing");
+    const backing = await page.locator(TRACK_SELECT).inputValue();
 
     // Reload the page: the preview must still be playable from restored state
     await page.reload();
     await waitForTabToBeEnabled(page, TabId.Submit, 15000);
     await navigateToTab(page, TabId.Submit);
+    await expect(page.locator(TRACK_SELECT)).toHaveValue(backing, { timeout: 15000 });
     await expect(page.locator(PREVIEW_AUDIO)).toBeVisible({ timeout: 15000 });
     await expect
       .poll(async () => (await previewAudioState(page)).src, { timeout: 15000 })

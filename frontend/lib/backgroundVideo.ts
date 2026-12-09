@@ -1,3 +1,5 @@
+import { backgroundTime, TimeMap } from "./scene";
+
 // What the preview needs of its background video element.
 export interface BackgroundVideo {
   currentTime: number;
@@ -25,15 +27,11 @@ const MAX_RATE_CHANGE = 0.5;
 export function syncBackgroundVideo(
   video: BackgroundVideo,
   playhead: number,
-  {
-    audioDelay,
-    videoOffset = 0,
-    isPlaying,
-  }: { audioDelay: number; videoOffset?: number; isPlaying: boolean },
+  { timeMap, isPlaying }: { timeMap: TimeMap; isPlaying: boolean },
 ): void {
-  const videoTime = playhead - audioDelay - videoOffset;
+  const videoTime = backgroundTime(timeMap, playhead);
   // A negative offset skips the video's start, as the render trims it.
-  const start = Math.max(0, -videoOffset);
+  const start = Math.max(0, -timeMap.backgroundOffset);
   // The render loops a video shorter than the song.
   const hasLength = Number.isFinite(video.duration) && video.duration > 0;
   const target = hasLength

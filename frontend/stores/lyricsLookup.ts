@@ -8,6 +8,7 @@ import {
   LyricsProviderInfo,
   LyricsQuery,
 } from "@/lib/lyricsLookup";
+import { withPlainSpaces } from "@/lib/whitespace";
 import { useHistoryStore } from "@/stores/history";
 import { useLyricsStore } from "@/stores/lyrics";
 import { useMediaStore } from "@/stores/media";
@@ -59,8 +60,8 @@ export const useLyricsLookupStore = defineStore("lyricsLookup", () => {
   }
 
   function currentQuery(): LyricsQuery | null {
-    const title = media.songTitle?.trim() ?? "";
-    const artist = media.songArtist?.trim() ?? "";
+    const title = withPlainSpaces(media.songTitle ?? "").trim();
+    const artist = withPlainSpaces(media.songArtist ?? "").trim();
     const duration = media.songDuration;
     if (!title || !artist || !duration) return null;
     return { title, artist, duration };
