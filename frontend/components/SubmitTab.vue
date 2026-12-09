@@ -987,7 +987,7 @@ import { useSettingsStore, VideoSettings } from "@/stores/settings";
 import { useTimingsStore } from "@/stores/timings";
 import { useAdvancedStore } from "@/stores/advanced";
 import { useLyricsStore } from "@/stores/lyrics";
-import { useFallbackFontsStore } from "@/stores/fallbackFonts";
+import { previewFontUrls } from "@/lib/rendererFonts";
 import { abortable } from "@/lib/util";
 import {
   TITLE_FRAME_ENTRY_NAME,
@@ -1100,7 +1100,6 @@ export default defineComponent({
     const settingsStore = useSettingsStore();
     const timingsStore = useTimingsStore();
     const lyricsStore = useLyricsStore();
-    const fallbackFontsStore = useFallbackFontsStore();
     const { lyricText, voices } = storeToRefs(lyricsStore);
     const { allVoicesSubtitles } = storeToRefs(timingsStore);
     // The preview reports its playhead on every frame while it plays.
@@ -1112,7 +1111,6 @@ export default defineComponent({
       settingsStore,
       timingsStore,
       lyricsStore,
-      fallbackFontsStore,
       advancedStore: useAdvancedStore(),
       pluginsStore: usePluginsStore(),
       builtInEffects: EFFECTS.filter((effect) => !effect.debug || showsDebugEffects()),
@@ -1316,15 +1314,8 @@ export default defineComponent({
     renderOptions() {
       return this.settingsStore.renderOptions;
     },
-    // Keyed by the name an ASS style row references, not by file name.
     fontMap(): Record<string, string> {
-      const faces = this.settingsStore.fontFaces;
-      const uploaded = new Set(faces.map((face) => face.name.toLowerCase()));
-      // An uploaded face named like a bundled font takes its place.
-      const bundled = Object.entries(this.fallbackFontsStore.fontUrls).filter(
-        ([family]) => !uploaded.has(family.toLowerCase()),
-      );
-      return Object.fromEntries([...bundled, ...faces.map((face) => [face.name, face.url])]);
+      return previewFontUrls();
     },
     // Only these are written for FFmpeg's libass, which has no fonts of its own to fall back on.
     renderFontMap(): Record<string, string> {

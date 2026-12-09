@@ -905,20 +905,153 @@ describe("fast lines display early by slot", () => {
       expect(second.earlySlots).toBe(2);
     });
 
-    it("leaves a screen alone when the next screen's first line doesn't fit the slots that leave", () => {
-      const [, first, second] = staggerRows([
-        { text: "one\n", start: 1 },
-        { text: "two\n", start: 2 },
-        { text: "three\n\n", start: 3 },
-        { text: words(24) + "\n", start: 3.5 },
-        { text: "five", start: 4 },
-      ]);
-      expect(first.lines.map((line) => line.customDisplayEndTime)).toEqual([
-        undefined,
-        undefined,
-        undefined,
-      ]);
-      expect(second.staggered).toBe(false);
+    describe("when the next screen's first line takes more slots than leave", () => {
+      const slots = (screen: LyricsScreen) => screen.lines.map((line) => line.slot);
+      const bounds = (screen: LyricsScreen, i: number, rowOptions: KaraokeOptions = options) =>
+        screen.getLineBounds(i, rowOptions.font.size, rowOptions.verticalAlignment, rowOptions);
+      const layOutRows = (
+        segments: TimedSegment[],
+        minLead: number,
+        rowOptions: KaraokeOptions = options,
+      ) => {
+        const screens = addGapCountIns(
+          denormalizeTimestamps([new LyricsScreen(), ...compileLyricTimings(segments)], 10),
+          rowOptions,
+        );
+        wrapScreens(screens, rowOptions, [], fonts);
+        return addOverlappingCountIns(
+          displayQuickLinesEarly(screens, rowOptions, minLead),
+          rowOptions,
+        );
+      };
+      // A screen of two lines, then a screen whose first line takes two rows.
+      const twoRowsNext = (nextStart: number, nextDisplayStart?: number): TimedSegment[] => [
+        { text: "three\n", start: 3, end: 4 },
+        { text: "four\n\n", start: 4, end: 6 },
+        {
+          text: words(12) + "\n",
+          start: nextStart,
+          end: nextStart + 1,
+          displayStart: nextDisplayStart,
+        },
+        { text: "six", start: nextStart + 1, end: nextStart + 2 },
+      ];
+
+      describe("after a taller screen", () => {
+        const [, taller, screen, next] = layOutRows(
+          [
+            { text: "one\n", start: 1, end: 2 },
+            { text: words(12) + "\n\n", start: 2, end: 3 },
+            ...twoRowsNext(6),
+          ],
+          1,
+        );
+
+        it("lowers the line that stays into the free slot the taller screen's layout leaves", () => {
+          expect(slots(screen)).toEqual([0, 2]);
+          expect(bounds(screen, 0).top).toBe(bounds(taller, 0).top);
+          expect(bounds(screen, 1).top).toBe(bounds(next, 1).top);
+        });
+
+        it("shows the next screen's first line the minimum lead before its singing", () => {
+          expect(next.lines[0].customDisplayStartTime).toBe(5);
+          expect(screen.lines[0].customDisplayEndTime).toBe(5);
+        });
+      });
+
+      describe("laid out on its own slots", () => {
+        const [, first, screen, next] = layOutRows(
+          [
+            { text: "one\n", start: 1, end: 2 },
+            { text: "two\n\n", start: 2, end: 3 },
+            ...twoRowsNext(6),
+          ],
+          1,
+        );
+
+        it("gets the slot it lacks, below the line that leaves", () => {
+          expect(slots(screen)).toEqual([0, 2]);
+          expect(screen.slots).toBe(3);
+          expect(bounds(screen, 1).top).toBe(bounds(next, 1).top);
+          expect(next.lines[0].customDisplayStartTime).toBe(5);
+        });
+
+        it("still shows its early line before the previous screen ends, clear of the line that stays", () => {
+          expect(screen.lines[0].customDisplayStartTime).toBe(2);
+          expect(bounds(screen, 0).bottom).toBeLessThanOrEqual(bounds(first, 1).top);
+        });
+      });
+
+      it("keeps a screen's slots when one more would take it off the canvas", () => {
+        // Rows 120 apart leave room for three slots, but not four.
+        const tall: KaraokeOptions = { ...options, lineSpacing: 6 };
+        const [, screen, next] = layOutRows(
+          [
+            { text: "one\n", start: 1, end: 2 },
+            { text: "two\n", start: 2, end: 3 },
+            { text: "three\n\n", start: 3, end: 4 },
+            { text: words(24) + "\n", start: 4, end: 5 },
+            { text: "five", start: 5, end: 6 },
+          ],
+          1,
+          tall,
+        );
+        expect(next.lines[0].rowCount).toBe(3);
+        expect(slots(screen)).toEqual([0, 1, 2]);
+        expect(next.staggered).toBe(false);
+      });
+
+      it("leaves a screen alone when the next screen's first line already gets the minimum lead", () => {
+        const [, , screen, next] = layOutRows(
+          [
+            { text: "one\n", start: 1, end: 2 },
+            { text: "two\n\n", start: 2, end: 3 },
+            ...twoRowsNext(7.5),
+          ],
+          1,
+        );
+        expect(slots(screen)).toEqual([0, 1]);
+        expect(next.staggered).toBe(false);
+      });
+
+      it("leaves a screen alone when the next screen's first line has a stored display start", () => {
+        const [, , screen, next] = layOutRows(
+          [
+            { text: "one\n", start: 1, end: 2 },
+            { text: "two\n\n", start: 2, end: 3 },
+            ...twoRowsNext(6, 5.8),
+          ],
+          1,
+        );
+        expect(slots(screen)).toEqual([0, 1]);
+        expect(next.staggered).toBe(false);
+      });
+
+      describe("when the next screen's first line gets the minimum lead but not its count-in mark", () => {
+        // One mark takes a second, more than the 0.6 s between the two screens.
+        const layOutMarks = (countInMode: CountInMode) =>
+          layOutRows(
+            [
+              { text: "one\n", start: 1, end: 2 },
+              { text: "two\n\n", start: 2, end: 3 },
+              ...twoRowsNext(6.6),
+            ],
+            0.5,
+            { ...options, countInMode, dynamicCountIns: true, countInThreshold: 3 },
+          );
+
+        it("lowers the line that stays, so that the next screen's first line gets its mark", () => {
+          const [, , screen, next] = layOutMarks("line");
+          expect(slots(screen)).toEqual([0, 2]);
+          expect(next.lines[0].segments[0].countIn).toBe(true);
+        });
+
+        it("leaves the screen alone when count-ins are off", () => {
+          const [, , screen, next] = layOutMarks("none");
+          expect(slots(screen)).toEqual([0, 1]);
+          expect(next.staggered).toBe(false);
+        });
+      });
     });
   });
 });

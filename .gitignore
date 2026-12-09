@@ -11,6 +11,7 @@ api/pretrained_models/*.onnx
 api/pretrained_models/*.ckpt
 api/pretrained_models/*.pth
 api/pretrained_models/*.safetensors
+api/pretrained_models/*.th
 api/pretrained_models/mms_fa/
 songs/
 tests/song_files/

@@ -2,6 +2,7 @@
 
 import { BUNDLED_FONTS, fontFamiliesIn } from "@/lib/fonts";
 import { useFallbackFontsStore } from "@/stores/fallbackFonts";
+import { useSettingsStore } from "@/stores/settings";
 
 // libass draws in this font when a style or `\fn` names a font it wasn't given.
 export const DEFAULT_FONT = "Liberation Sans";
@@ -13,6 +14,19 @@ export const BUNDLED_FAMILIES = new Map(
     family,
   ]),
 );
+
+/**
+ * Get the URL of every font a preview can draw in, keyed by the name an ASS style row references.
+ * An uploaded face named like a bundled font takes the bundled font's place.
+ */
+export function previewFontUrls(): Record<string, string> {
+  const faces = useSettingsStore().fontFaces;
+  const uploaded = new Set(faces.map((face) => face.name.toLowerCase()));
+  const bundled = Object.entries(useFallbackFontsStore().fontUrls).filter(
+    ([family]) => !uploaded.has(family.toLowerCase()),
+  );
+  return Object.fromEntries([...bundled, ...faces.map((face) => [face.name, face.url])]);
+}
 
 /**
  * List the font URLs that a track needs, by lowercase family name.

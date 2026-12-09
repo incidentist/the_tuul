@@ -328,15 +328,17 @@ describe("assToProjectFiles on the app's own files", () => {
     });
 
     it("with the page breaks and spacers that put each line at its height", () => {
+      // "After_" starts too late to be shown early. Otherwise "Bright_night" moves down for it,
+      // and the file would fit a trailing spacer as well as the original lyrics.
       const spaced: TimedSegment[] = [
         { text: "Hel/", start: 10 },
         { text: "lo_", start: 10.5 },
         { text: "moon\n", start: 11, end: 12 },
         { text: "Bright_", start: 13 },
         { text: "night\n\n", start: 13.5, end: 14.5 },
-        { text: "After_", start: 15.5, spacersBefore: 2 },
-        { text: "the_", start: 16, end: 16.3 },
-        { text: "break", start: 16.5, end: 17.5 },
+        { text: "After_", start: 17, spacersBefore: 2 },
+        { text: "the_", start: 17.5, end: 17.8 },
+        { text: "break", start: 18, end: 19 },
       ];
       const text = render([{ voice: "Voice 1", segments: spaced }], DEFAULT_KARAOKE_OPTIONS);
       const imported = assToProjectFiles(text, { fonts: FONTS });

@@ -537,6 +537,9 @@ export function displayQuickLinesEarly(
     const leaving = range(screen.lines.length - 1).filter(
       (j) => screen.slotOf(j) < Math.min(2, screen.slotOf(screen.lines.length - 1)),
     );
+    if (leaving.length > 0 && needsEarlyDisplay(screen, nextScreen, displayOptions, minLead)) {
+      lowerStayingLines(screens, i, leaving.length, displayOptions);
+    }
     const lineAfterEarlyRemovals = screen.lines[leaving.length];
     const leavingSlots = screen.slotOf(leaving.length);
     const earlyDisplayLines = nextScreen.lines.filter(
@@ -579,6 +582,101 @@ export function displayQuickLinesEarly(
     });
   }
   return screens;
+}
+
+/**
+ * Check whether the first line of `next` needs to be shown before `next` starts,
+ * to get `minLead` or an overlapping count-in mark.
+ * The mark can't start before the last line of `screen` is sung.
+ * A line with a stored display start never needs an early display,
+ * since the stored start replaces the automatic one.
+ */
+function needsEarlyDisplay(
+  screen: LyricsScreen,
+  next: LyricsScreen,
+  options: KaraokeOptions,
+  minLead: Timestamp,
+): boolean {
+  const line = next.lines[0];
+  const start = next.startTimestamp ?? 0;
+  if (options.useStoredDisplayPeriods && line.storedDisplayStart !== undefined) {
+    return false;
+  }
+  if (line.singTimestamp - start < minLead) {
+    return true;
+  }
+  if (!mayGetOverlappingCountIn(line, 0, options)) {
+    return false;
+  }
+  const [mark] = countInMarks(options, countInMarkTexts(options), 1, line.timestamp);
+  return (
+    mark.timestamp < start && mark.timestamp >= screen.lines[screen.lines.length - 1].singTimestamp
+  );
+}
+
+/**
+ * Move the lines of `screens[i]` from `firstStaying` on down,
+ * so that the next screen's first line fits in the slots above them.
+ * The lines move into free slots below the last line,
+ * as a screen laid out as a taller screen has, or a screen ended by spacers.
+ * A screen laid out on its own slots gets the slots it lacks, which moves its block.
+ * That screen gets none when its block would then leave the canvas,
+ * or when its early lines would meet a line the previous screen still shows.
+ * A screen laid out as a taller screen gets none, since its block keeps the taller screen's slots.
+ * Nothing moves when one of the moved lines is shown early,
+ * since the early line could then meet a line of the screen before.
+ */
+function lowerStayingLines(
+  screens: LyricsScreen[],
+  i: number,
+  firstStaying: number,
+  options: KaraokeOptions,
+): void {
+  const [previous, screen, next] = screens.slice(i - 1, i + 2);
+  const last = screen.lines.length - 1;
+  const missing = next.endSlotOf(0) - screen.slotOf(firstStaying);
+  const free = (screen.positionAsSlotCount ?? screen.slots) - screen.endSlotOf(last);
+  const grows = missing > free;
+  const staying = range(firstStaying, screen.lines.length);
+  if (
+    missing <= 0 ||
+    (grows && screen.positionAsSlotCount !== undefined) ||
+    staying.some((j) => screen.showsEarly(j))
+  ) {
+    return;
+  }
+  const slotsBefore = staying.map((j) => screen.lines[j].slot);
+  const slotCountBefore = screen.slotCount;
+  for (const j of staying) {
+    screen.lines[j].slot = screen.slotOf(j) + missing;
+  }
+  screen.slotCount = Math.max(screen.slots, screen.endSlotOf(last));
+  if (grows && !fitsAfterGrowing(previous, screen, options)) {
+    staying.forEach((j, k) => (screen.lines[j].slot = slotsBefore[k]));
+    screen.slotCount = slotCountBefore;
+  }
+}
+
+/**
+ * Check whether the lines of `screen` lie on the canvas,
+ * and whether its early lines stay clear of the lines `previous` shows until it ends.
+ */
+function fitsAfterGrowing(
+  previous: LyricsScreen,
+  screen: LyricsScreen,
+  options: KaraokeOptions,
+): boolean {
+  const bounds = (s: LyricsScreen, j: number) =>
+    s.getLineBounds(j, options.font.size, options.verticalAlignment, options);
+  const lines = range(screen.lines.length).map((j) => bounds(screen, j));
+  if (lines.some(({ top, bottom }) => top < 0 || bottom > SUBTITLE_CANVAS.height)) {
+    return false;
+  }
+  const early = lines.filter((_, j) => screen.showsEarly(j));
+  const kept = range(previous.lines.length)
+    .filter((j) => !previous.leavesEarlyFor(j, screen))
+    .map((j) => bounds(previous, j));
+  return !early.some((line) => kept.some((other) => sameHeight(line, other)));
 }
 
 /**

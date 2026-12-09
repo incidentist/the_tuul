@@ -37,6 +37,7 @@ import {
   unstagger,
 } from "./adjustments";
 import {
+  endTrailingTimesAtLeads,
   fadeInstrumentalScreens,
   fadeLines,
   giveWayToStoredPeriods,
@@ -2076,6 +2077,7 @@ export function layOutVoices(
     endTitleScreenBy(renders[0].screens, Math.min(...storedStarts));
   }
   giveWayToStoredPeriods(renders);
+  endTrailingTimesAtLeads(renders);
   fadeLines(renders, songDuration);
   for (const render of renders) {
     render.screens = fitInstrumentalScreens(
