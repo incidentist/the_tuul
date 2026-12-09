@@ -128,6 +128,27 @@ export function giveWayToStoredPeriods(renders: VoiceTrackRender[]): void {
   }
 }
 
+/**
+ * End the trailing time of each line, after it has been sung, where a later line at its height
+ * appears, so that the later line keeps its lead time.
+ * A stored end stays where it is.
+ */
+export function endTrailingTimesAtLeads(renders: VoiceTrackRender[]): void {
+  const lines = slotLines(renders);
+  for (const slotted of lines.filter(({ endStored }) => !endStored)) {
+    const { line, screen } = slotted;
+    const end = displayEndOf(line, screen);
+    const leads = lines
+      .filter((other) => other !== slotted && sameHeight(slotted, other))
+      .map((other) => displayStartOf(other.line, other.screen))
+      .filter((start) => start >= line.endTimestamp && start < end);
+    if (leads.length > 0) {
+      line.customDisplayEndTime = Math.min(...leads);
+      line.endMoved = true;
+    }
+  }
+}
+
 // The longest a line takes to fade in or out.
 export const LINE_FADE: Timestamp = 0.15;
 

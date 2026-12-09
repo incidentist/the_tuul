@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_KARAOKE_OPTIONS, KaraokeOptions, layOutVoices, LyricsScreen } from "./timing";
+import {
+  compileLyricTimings,
+  DEFAULT_KARAOKE_OPTIONS,
+  denormalizeTimestamps,
+  KaraokeOptions,
+  layOutVoices,
+  LyricsLine,
+  LyricsScreen,
+} from "./timing";
 import { TimedSegment } from "./timedSegments";
-import { LINE_FADE, titleFrameTime } from "./screenSlots";
+import { endTrailingTimesAtLeads, LINE_FADE, titleFrameTime } from "./screenSlots";
+import { HALF_FONTS } from "./testFonts";
 import { displayEndOf, displayStartOf } from "./adjustments";
 import { TITLE_SCREEN_DURATION } from "@/constants";
 
@@ -141,6 +150,75 @@ describe("fadeLines", () => {
 
     expect([title.customDisplayEndTime, title.fadeOutDuration]).toEqual([3, LINE_FADE]);
     expect([artist.customDisplayEndTime, artist.fadeOutDuration]).toEqual([3, LINE_FADE]);
+  });
+});
+
+describe("trailing times", () => {
+  // Two screens of one line each, so the lines share a height.
+  // "a" is sung from 1 to 2 and shown until 4.5, then "b" is shown from `bStart`.
+  function trail(bStart: number, aStoredEnd?: number): LyricsLine {
+    const screens = denormalizeTimestamps(compileLyricTimings(twoScreens({})), 10);
+    const [[a], [b]] = screens.map((screen) => screen.lines);
+    a.customDisplayEndTime = 4.5;
+    a.storedDisplayEnd = aStoredEnd;
+    b.customDisplayStartTime = bStart;
+    const render = { voice: "v", styleName: "V0", displayParams: {}, screens, options };
+    endTrailingTimesAtLeads([
+      { ...render, options: { ...options, useStoredDisplayPeriods: true } },
+    ]);
+    return a;
+  }
+
+  it("end where a later line at the same height appears", () => {
+    const a = trail(3);
+    expect([a.customDisplayEndTime, a.endMoved]).toEqual([3, true]);
+  });
+
+  it("never end a line before it has been sung", () => {
+    expect(trail(1.5).customDisplayEndTime).toBe(4.5);
+  });
+
+  it("leave a stored end where it is", () => {
+    expect(trail(3, 4.5).customDisplayEndTime).toBe(4.5);
+  });
+
+  it("end when a line of the next screen takes the place of a line that leaves early", () => {
+    // "c" appears early in the rows "word…" leaves. "d" would meet "b" in its own screen's layout,
+    // so "d" waits for that screen to start, and "word…" no longer leaves early for it.
+    // "y" comes first because the first screen never shows the next screen's lines early.
+    const rowOptions: KaraokeOptions = {
+      ...options,
+      addStaggeredLines: true,
+      font: { name: "Half", size: 20 },
+    };
+    const segments: TimedSegment[] = [
+      { text: "y\n\n", start: 0.5, end: 1 },
+      { text: Array(12).fill("word").join(" ") + "\n", start: 1, end: 2 },
+      { text: "b\n\n", start: 2, end: 4 },
+      { text: "c\n", start: 4, end: 5 },
+      { text: "d\n\n", start: 5, end: 6 },
+      { text: "e\n", start: 6, end: 7 },
+      { text: "f", start: 7, end: 8 },
+    ];
+    const [, long, , c] = layOutVoices(
+      [{ voice: "v", segments, options: rowOptions }],
+      30,
+      "",
+      "",
+      HALF_FONTS,
+    )[0].screens.flatMap((screen) =>
+      screen.lines.map((line, i) => ({
+        line,
+        start: displayStartOf(line, screen),
+        end: displayEndOf(line, screen),
+        top: screen.getLineBounds(i, 20, rowOptions.verticalAlignment, rowOptions).top,
+      })),
+    );
+
+    expect(long.line.rowCount).toBe(2);
+    expect(c.top).toBe(long.top);
+    expect(c.start).toBeLessThan(c.line.timestamp);
+    expect(long.end).toBe(c.start);
   });
 });
 
